@@ -21,7 +21,6 @@ use chrono::{DateTime, Utc};
 use db::models::runtime_quota_state::{RuntimeQuotaState, parse_rfc3339_utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 use tokio::sync::RwLock;
 use ts_rs::TS;
@@ -289,6 +288,8 @@ fn claude_config_dir() -> PathBuf {
 
 #[cfg(target_os = "macos")]
 fn claude_keychain_service_names() -> Vec<String> {
+    use sha2::{Digest, Sha256};
+
     let base = "Claude Code-credentials".to_string();
     if let Some(config_dir) = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|v| !v.is_empty()) {
         let mut hasher = Sha256::new();
