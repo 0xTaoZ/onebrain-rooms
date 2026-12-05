@@ -280,8 +280,7 @@ fn discover_nvm_node_bins(nvm_dir: &Path) -> Vec<PathBuf> {
         let normalized = default_spec.trim_start_matches(['v', 'V']);
         if let Some((_, bin)) = versions.iter().find(|(name, _)| {
             let clean_name = name.trim_start_matches(['v', 'V']);
-            clean_name == normalized
-                || clean_name.starts_with(&format!("{normalized}."))
+            clean_name == normalized || clean_name.starts_with(&format!("{normalized}."))
         }) {
             ordered.push(bin.clone());
         }
@@ -396,14 +395,33 @@ async fn get_fresh_path() -> Option<String> {
 
     use tokio::process::Command;
 
-    async fn run(shell: &UnixShell) -> Option<String> {
+    // Heavy profiles (oh-my-zsh with many plugins, conda, nvm) were measured
+    // at 6-7 seconds; every probe runs in parallel, so this is the total wait.
+    const PATH_REFRESH_COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
+
+    /// How a probe reads the user's profile.
+    #[derive(Clone, Copy, Debug)]
+    enum Probe {
+        /// Login shell that sources the rc file itself. An EXIT trap prints
+        /// PATH, so a profile that calls `exit` still reports what it set.
+        SourceRc,
+        /// Interactive login shell, so rc files that return early for
+        /// non-interactive shells (`[[ -o interactive ]] || return`) run.
+        Interactive,
+    }
+
+    async fn run(shell: UnixShell, probe: Probe) -> Option<String> {
         let mut cmd = Command::new(shell.path());
         let is_fish = shell
             .path()
             .file_name()
             .and_then(|name| name.to_str())
             .is_some_and(|name| name.eq_ignore_ascii_case("fish"));
+        let print_path = format!("printf '{PATH_MARKER_START}%s{PATH_MARKER_END}' \"$PATH\"");
 
+        if matches!(probe, Probe::Interactive) {
+            cmd.arg("-i");
+        }
         if shell.login() || is_fish {
             cmd.arg("-l");
         }
@@ -411,70 +429,96 @@ async fn get_fresh_path() -> Option<String> {
             cmd.arg("-c").arg(format!(
                 "printf '{PATH_MARKER_START}%s{PATH_MARKER_END}' (string join ':' $PATH)"
             ));
-        } else if let Some(source_command) = shell.source_command() {
-            cmd.arg("-c").arg(format!(
-                "{{ {source_command} >/dev/null 2>&1 || true; }}; printf '{PATH_MARKER_START}%s{PATH_MARKER_END}' \"$PATH\""
-            ));
         } else {
-            cmd.arg("-c").arg(format!(
-                "printf '{PATH_MARKER_START}%s{PATH_MARKER_END}' \"$PATH\""
-            ));
+            match (probe, shell.source_command()) {
+                (Probe::SourceRc, Some(source_command)) => {
+                    // fd 3 keeps the real stdout: the rc file's own output is
+                    // discarded, and an `exit` inside it fires the trap there.
+                    // A background job the rc file starts may inherit fd 3;
+                    // the reader stops at the end marker, so that is harmless.
+                    cmd.arg("-c").arg(format!(
+                        "exec 3>&1; trap {} EXIT; {{ {source_command} >/dev/null 2>&1 || true; }}",
+                        shlex::try_quote(&format!("{print_path} >&3")).ok()?
+                    ));
+                }
+                _ => {
+                    cmd.arg("-c").arg(&print_path);
+                }
+            }
         }
+        // No terminal: profiles that prompt get EOF, and an interactive shell
+        // in its own process group cannot take over a controlling terminal.
+        // ONEBRAIN_SHELL_PATH_PROBE lets a profile skip tmux or prompts.
         cmd.env("TERM", "dumb")
+            .env("ONEBRAIN_SHELL_PATH_PROBE", "1")
+            .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
+            .stderr(Stdio::null())
+            .process_group(0)
             .kill_on_drop(true);
 
-        const PATH_REFRESH_COMMAND_TIMEOUT: Duration = Duration::from_secs(5);
-
-        let child = cmd.spawn().ok()?;
-        let output = match tokio::time::timeout(
-            PATH_REFRESH_COMMAND_TIMEOUT,
-            child.wait_with_output(),
-        )
-        .await
-        {
-            Ok(Ok(output)) => output,
+        let mut child = cmd.spawn().ok()?;
+        let mut stdout = child.stdout.take()?;
+        // Stop at the end marker instead of waiting for EOF: a background job
+        // started by the profile keeps the pipe open after the shell exits.
+        let read_path = async {
+            use tokio::io::AsyncReadExt;
+            let mut captured = Vec::new();
+            let mut chunk = [0u8; 4096];
+            loop {
+                let read = stdout.read(&mut chunk).await?;
+                if read == 0 {
+                    break;
+                }
+                captured.extend_from_slice(&chunk[..read]);
+                let text = String::from_utf8_lossy(&captured);
+                if let Some(path) = extract_marked_path(&text) {
+                    return Ok(Some(path));
+                }
+            }
+            Ok::<_, std::io::Error>(extract_marked_path(&String::from_utf8_lossy(&captured)))
+        };
+        match tokio::time::timeout(PATH_REFRESH_COMMAND_TIMEOUT, read_path).await {
+            Ok(Ok(path)) => path,
             Ok(Err(err)) => {
                 tracing::debug!(
                     shell = %shell.path().display(),
+                    ?probe,
                     ?err,
                     "Failed to retrieve PATH from login shell"
                 );
-                return None;
+                None
             }
             Err(_) => {
                 tracing::warn!(
                     shell = %shell.path().display(),
+                    ?probe,
                     timeout_secs = PATH_REFRESH_COMMAND_TIMEOUT.as_secs(),
                     "Timed out retrieving PATH from login shell"
                 );
-                return None;
+                None
             }
-        };
-
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        extract_marked_path(&stdout)
-    }
-
-    let mut paths = Vec::new();
-
-    let current_shell = UnixShell::current_shell();
-    if let Some(path) = run(&current_shell).await {
-        paths.push(path);
-    }
-
-    let shells: Vec<UnixShell> = ["/bin/zsh", "/bin/bash", "/bin/sh"]
-        .into_iter()
-        .filter_map(|p| UnixShell::from_path(Path::new(p)))
-        .collect();
-    for shell in shells {
-        if !(shell == current_shell)
-            && let Some(path) = run(&shell).await
-        {
-            paths.push(path);
         }
     }
+
+    let current_shell = UnixShell::current_shell();
+    let mut probes = vec![
+        (current_shell.clone(), Probe::SourceRc),
+        (current_shell.clone(), Probe::Interactive),
+    ];
+    probes.extend(
+        ["/bin/zsh", "/bin/bash", "/bin/sh"]
+            .into_iter()
+            .filter_map(|p| UnixShell::from_path(Path::new(p)))
+            .filter(|shell| *shell != current_shell)
+            .map(|shell| (shell, Probe::SourceRc)),
+    );
+    let mut paths: Vec<String> =
+        futures::future::join_all(probes.into_iter().map(|(shell, probe)| run(shell, probe)))
+            .await
+            .into_iter()
+            .flatten()
+            .collect();
 
     let nvm_dir_env = std::env::var_os("NVM_DIR").map(PathBuf::from);
     let fallback_dirs =
@@ -578,10 +622,8 @@ mod tests {
     }
 
     fn make_temp_dir(label: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "onebrain-shell-{label}-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("onebrain-shell-{label}-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).expect("create temp dir");
         dir
     }
