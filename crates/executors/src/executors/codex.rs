@@ -338,7 +338,7 @@ impl StandardCodingAgentExecutor for Codex {
             &self.cmd,
             self.model.as_deref(),
             config_paths,
-            cli_model_commands(Self::BASE_COMMAND, &self.cmd),
+            cli_model_commands(Self::base_command(), &self.cmd),
             &[ProviderKind::OpenAiCompatible],
         )
         .await?
@@ -484,8 +484,8 @@ impl StandardCodingAgentExecutor for Codex {
 impl Codex {
     const BASE_COMMAND: &'static str = "npx -y @openai/codex@0.153.4";
 
-    pub fn base_command() -> &'static str {
-        Self::BASE_COMMAND
+    pub fn base_command() -> String {
+        crate::command::pinned_or_local_command(Self::BASE_COMMAND, "codex")
     }
 
     fn build_command_builder(&self) -> Result<CommandBuilder, CommandBuildError> {
@@ -493,9 +493,9 @@ impl Codex {
         let base_command = self
             .test_base_command
             .clone()
-            .unwrap_or_else(|| Self::base_command().to_string());
+            .unwrap_or_else(Self::base_command);
         #[cfg(not(test))]
-        let base_command = Self::base_command().to_string();
+        let base_command = Self::base_command();
 
         let mut builder = CommandBuilder::new(base_command);
         builder = builder.extend_params(["app-server"]);
@@ -1009,7 +1009,7 @@ mod tests {
 
     #[test]
     fn base_command_uses_codex_0_153_4() {
-        assert_eq!(Codex::base_command(), "npx -y @openai/codex@0.153.4");
+        assert_eq!(Codex::BASE_COMMAND, "npx -y @openai/codex@0.153.4");
     }
 
     #[test]

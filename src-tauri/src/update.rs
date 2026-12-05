@@ -120,14 +120,12 @@ fn already_up_to_date_state() -> UpdateOperationState {
 
 fn classify_download_and_install_error(error: &tauri::updater::Error) -> UpdateErrorInfo {
     match error {
-        tauri::updater::Error::Network(_) | tauri::updater::Error::ReleaseNotFound => {
-            update_error(
-                UpdateErrorStage::Download,
-                "desktop_update_download_failed",
-                &format!("Failed to download desktop update: {error}"),
-                true,
-            )
-        }
+        tauri::updater::Error::Network(_) | tauri::updater::Error::ReleaseNotFound => update_error(
+            UpdateErrorStage::Download,
+            "desktop_update_download_failed",
+            &format!("Failed to download desktop update: {error}"),
+            true,
+        ),
         tauri::updater::Error::Minisign(_)
         | tauri::updater::Error::Base64(_)
         | tauri::updater::Error::SignatureUtf8(_) => update_error(
@@ -215,9 +213,10 @@ pub(crate) async fn install_desktop_update(
         return Ok(already_up_to_date_state());
     }
 
-    update.download_and_install().await.map_err(|error| {
-        classify_download_and_install_error(&error)
-    })?;
+    update
+        .download_and_install()
+        .await
+        .map_err(|error| classify_download_and_install_error(&error))?;
 
     if should_restart_after_install(std::env::consts::OS) {
         // restart() exits without RunEvent::Exit, so stop the backend here.
@@ -236,11 +235,10 @@ mod tests {
     use tauri::updater::Error as UpdaterError;
 
     use super::{
+        already_up_to_date_state, classify_download_and_install_error, completed_update_state,
+        desktop_context, should_restart_after_install, validate_install_target,
         DesktopUpdateContext, DesktopWireArchitecture, DesktopWirePlatform, UpdateDownloadStatus,
         UpdateErrorInfo, UpdateErrorStage, UpdateInstallStatus, UpdateOperationState,
-        already_up_to_date_state, classify_download_and_install_error,
-        completed_update_state, desktop_context, should_restart_after_install,
-        validate_install_target,
     };
 
     #[test]

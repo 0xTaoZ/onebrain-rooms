@@ -2,6 +2,17 @@
 
 All notable changes to **OneBrain Rooms** are documented in this file.
 
+## [0.2.3] - 2026-12-05
+
+### Fixes
+- **App starts on Macs without Homebrew libgit2** ([#42](https://github.com/0xTaoZ/onebrain-rooms/issues/42)): releases 0.1.8 to 0.2.1 linked the build machine's `/opt/homebrew/opt/libgit2/lib/libgit2.1.9.dylib`. On a Mac without that file the backend stopped before it started, and the app reported that no agents were found. libgit2 is now built into the backend, and release builds fail if the backend links any library outside macOS itself.
+- **Claude Code and Codex run without Node**: when `npx` is not installed, the app now runs your own `claude` or `codex` instead of reporting the agent as not runnable. With Node installed, the tested pinned versions are still used.
+- **Agents found with unusual shell profiles**: the app reads PATH from your login shell more robustly. It now handles profiles that print banners, wait for input, start background jobs, take up to 10 seconds, only run in interactive shells, or call `exit`.
+- **Startup failure is shown**: if the backend stops while the app is starting, a dialog shows the exit reason and the last error lines instead of an endless loading screen.
+- **Homebrew cask**: removed `auto_updates`, so `brew upgrade` updates OneBrain, and limited the cask to Apple Silicon.
+
+If you installed 0.1.8, 0.2.0 or 0.2.1, install 0.2.3 again by hand: those versions cannot update themselves.
+
 ## [0.2.1] - 2026-12-05
 
 ### Fixes

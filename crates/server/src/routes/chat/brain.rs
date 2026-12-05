@@ -107,8 +107,8 @@ pub async fn search_brain(
     Ok(ResponseJson(ApiResponse::success(hits)))
 }
 
-pub async fn scan_brain_import() -> Result<ResponseJson<ApiResponse<BrainImportScanResponse>>, ApiError>
-{
+pub async fn scan_brain_import()
+-> Result<ResponseJson<ApiResponse<BrainImportScanResponse>>, ApiError> {
     let response = blocking(move || {
         let dir = brain::brain_dir();
         brain::ensure_brain(&dir)?;
@@ -145,10 +145,12 @@ pub struct BrainRecallSearchQuery {
     pub include_private: Option<bool>,
 }
 
-pub async fn get_brain_recall_stats() -> Result<ResponseJson<ApiResponse<BrainRecallStats>>, ApiError>
-{
+pub async fn get_brain_recall_stats()
+-> Result<ResponseJson<ApiResponse<BrainRecallStats>>, ApiError> {
     let db_path = brain_recall::recall_db_path();
-    let pool = brain_recall::open_recall_pool(&db_path).await.map_err(bad)?;
+    let pool = brain_recall::open_recall_pool(&db_path)
+        .await
+        .map_err(bad)?;
     let stats = brain_recall::get_stats(&pool, &db_path)
         .await
         .map_err(bad)?;
@@ -159,7 +161,9 @@ pub async fn ingest_brain_recall(
     State(deployment): State<DeploymentImpl>,
 ) -> Result<ResponseJson<ApiResponse<BrainRecallIngestResponse>>, ApiError> {
     let db_path = brain_recall::recall_db_path();
-    let pool = brain_recall::open_recall_pool(&db_path).await.map_err(bad)?;
+    let pool = brain_recall::open_recall_pool(&db_path)
+        .await
+        .map_err(bad)?;
     let result = brain_recall::ingest_all(&pool, Some(&deployment.db().pool))
         .await
         .map_err(bad)?;
@@ -170,7 +174,9 @@ pub async fn search_brain_recall(
     Query(query): Query<BrainRecallSearchQuery>,
 ) -> Result<ResponseJson<ApiResponse<BrainRecallSearchResponse>>, ApiError> {
     let db_path = brain_recall::recall_db_path();
-    let pool = brain_recall::open_recall_pool(&db_path).await.map_err(bad)?;
+    let pool = brain_recall::open_recall_pool(&db_path)
+        .await
+        .map_err(bad)?;
     let result = brain_recall::search_recall(
         &pool,
         &query.q,
@@ -192,7 +198,9 @@ pub async fn forget_brain_recall(
     Json(request): Json<BrainRecallForgetRequest>,
 ) -> Result<ResponseJson<ApiResponse<BrainRecallForgetResponse>>, ApiError> {
     let db_path = brain_recall::recall_db_path();
-    let pool = brain_recall::open_recall_pool(&db_path).await.map_err(bad)?;
+    let pool = brain_recall::open_recall_pool(&db_path)
+        .await
+        .map_err(bad)?;
     let result = brain_recall::forget_session(&pool, &request.session_id)
         .await
         .map_err(bad)?;

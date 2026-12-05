@@ -1,15 +1,20 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::{
+    collections::VecDeque,
     path::{Path, PathBuf},
     process::Command as StdCommand,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
 };
 
 use directories::ProjectDirs;
 use portpicker::pick_unused_port;
 use serde::{Deserialize, Serialize};
 use tauri::{
-    api::process::{Command as SidecarCommand, CommandChild},
+    api::process::{Command as SidecarCommand, CommandChild, CommandEvent},
     Manager,
 };
 
@@ -24,7 +29,7 @@ use backend_lifecycle::BackendState;
 fn apply_windows_corner_preference(window: &tauri::Window) {
     use std::ffi::c_void;
     use windows_sys::Win32::Graphics::Dwm::{
-        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute,
+        DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
     };
 
     let Ok(hwnd) = window.hwnd() else {
@@ -186,8 +191,7 @@ fn reveal_path_in_file_manager(path: String) -> Result<(), String> {
         return Err("Path is not a file or directory".to_string());
     }
 
-    reveal_path_in_file_manager_impl(&target_path, metadata.is_dir())
-        .map_err(|err| err.to_string())
+    reveal_path_in_file_manager_impl(&target_path, metadata.is_dir()).map_err(|err| err.to_string())
 }
 
 fn spawn_detached_command(command: &mut StdCommand) -> Result<(), std::io::Error> {
@@ -209,8 +213,7 @@ fn open_system_terminal() -> Result<(), String> {
 fn open_system_terminal_impl() -> Result<(), String> {
     let mut command = StdCommand::new("open");
     command.args(["-a", "Terminal"]);
-    spawn_detached_command(&mut command)
-        .map_err(|err| format!("Failed to open Terminal: {err}"))
+    spawn_detached_command(&mut command).map_err(|err| format!("Failed to open Terminal: {err}"))
 }
 
 #[cfg(target_os = "windows")]
@@ -320,7 +323,7 @@ fn windows_select_file_in_explorer_on_current_thread(path: &Path) -> Result<(), 
     use std::os::windows::ffi::OsStrExt;
 
     use windows_sys::Win32::{
-        System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize},
+        System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED},
         UI::Shell::{ILCreateFromPathW, ILFree, SHOpenFolderAndSelectItems},
     };
 
@@ -329,10 +332,7 @@ fn windows_select_file_in_explorer_on_current_thread(path: &Path) -> Result<(), 
     const RPC_E_CHANGED_MODE: i32 = 0x80010106u32 as i32;
 
     let shell_path = windows_normalized_shell_path(path);
-    let wide_path: Vec<u16> = shell_path
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
+    let wide_path: Vec<u16> = shell_path.encode_wide().chain(std::iter::once(0)).collect();
 
     unsafe {
         let init_result = CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED as u32);
@@ -384,7 +384,64 @@ fn reveal_path_in_file_manager_impl(path: &Path, is_directory: bool) -> Result<(
     spawn_detached_command(&mut command)
 }
 
-fn spawn_backend(port: u16) -> Result<CommandChild, Box<dyn std::error::Error>> {
+/// Lines of backend stderr kept for the startup failure message.
+const BACKEND_STDERR_TAIL_LINES: usize = 12;
+
+/// Show the backend's own error when it exits before it ever accepted a
+/// connection. Without this, a backend that dies at launch (for example a
+/// missing system library) only looks like "no agents found" in the UI.
+fn report_backend_startup_failure(
+    app: tauri::AppHandle,
+    mut events: tauri::async_runtime::Receiver<CommandEvent>,
+    ready: Arc<AtomicBool>,
+) {
+    tauri::async_runtime::spawn(async move {
+        let tail = Arc::new(Mutex::new(VecDeque::with_capacity(
+            BACKEND_STDERR_TAIL_LINES,
+        )));
+        while let Some(event) = events.recv().await {
+            match event {
+                CommandEvent::Stderr(line) => {
+                    if let Ok(mut tail) = tail.lock() {
+                        if tail.len() == BACKEND_STDERR_TAIL_LINES {
+                            tail.pop_front();
+                        }
+                        tail.push_back(line);
+                    }
+                }
+                CommandEvent::Terminated(payload) if !ready.load(Ordering::SeqCst) => {
+                    let output = tail
+                        .lock()
+                        .map(|tail| tail.iter().cloned().collect::<Vec<_>>().join("\n"))
+                        .unwrap_or_default();
+                    let status = match (payload.code, payload.signal) {
+                        (Some(code), _) => format!("exit code {code}"),
+                        (None, Some(signal)) => format!("signal {signal}"),
+                        (None, None) => "unknown status".to_string(),
+                    };
+                    let message = format!(
+                        "OneBrain's background service stopped while starting ({status}), so no agents can run.\n\n\
+                         后台服务启动失败，Agent 无法运行。\n\n{output}\n\n\
+                         Please report this at https://github.com/0xTaoZ/onebrain-rooms/issues"
+                    );
+                    let window = app.get_window("main");
+                    tauri::api::dialog::message(
+                        window.as_ref(),
+                        "OneBrain could not start",
+                        message,
+                    );
+                    return;
+                }
+                _ => {}
+            }
+        }
+    });
+}
+
+fn spawn_backend(
+    port: u16,
+) -> Result<(tauri::async_runtime::Receiver<CommandEvent>, CommandChild), Box<dyn std::error::Error>>
+{
     let mut cmd = SidecarCommand::new_sidecar("server")?;
     let mut envs = std::collections::HashMap::new();
     envs.insert("BACKEND_PORT".to_string(), port.to_string());
@@ -397,9 +454,7 @@ fn spawn_backend(port: u16) -> Result<CommandChild, Box<dyn std::error::Error>> 
     );
     cmd = cmd.envs(envs);
 
-    let (_rx, child) = cmd.spawn()?;
-
-    Ok(child)
+    Ok(cmd.spawn()?)
 }
 
 fn apply_default_webview_zoom(window: &tauri::Window) {
@@ -417,7 +472,7 @@ fn apply_default_webview_zoom(window: &tauri::Window) {
 /// ready to serve), then navigate the webview. Avoids first-launch white screen
 /// and the race condition that turns transient connection refusals into a
 /// permanent "load failed" state in React Query.
-fn wait_for_backend_then_navigate(window: tauri::Window, port: u16) {
+fn wait_for_backend_then_navigate(window: tauri::Window, port: u16, ready: Arc<AtomicBool>) {
     std::thread::spawn(move || {
         let target = format!("http://localhost:{}", port);
         let addr = format!("127.0.0.1:{}", port);
@@ -430,6 +485,7 @@ fn wait_for_backend_then_navigate(window: tauri::Window, port: u16) {
             )
             .is_ok()
             {
+                ready.store(true, Ordering::SeqCst);
                 let _ = window.eval(&format!(
                     "window.location.replace('{}')",
                     target.replace('\'', "\\'")
@@ -460,7 +516,9 @@ fn main() {
         ])
         .setup(|app| {
             let port = pick_unused_port().unwrap_or(3999);
-            let child = spawn_backend(port)?;
+            let (backend_events, child) = spawn_backend(port)?;
+            let backend_ready = Arc::new(AtomicBool::new(false));
+            report_backend_startup_failure(app.handle(), backend_events, backend_ready.clone());
 
             app.manage(BackendState::new(child));
             #[cfg(target_os = "macos")]
@@ -476,7 +534,7 @@ fn main() {
                     apply_windows_corner_preference(&window);
                 }
                 apply_default_webview_zoom(&window);
-                wait_for_backend_then_navigate(window, port);
+                wait_for_backend_then_navigate(window, port, backend_ready);
             }
 
             Ok(())

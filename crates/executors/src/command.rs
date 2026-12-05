@@ -291,11 +291,60 @@ pub fn command_is_available(base_command: &str, overrides: &CmdOverrides) -> boo
         .is_some()
 }
 
+/// Base command for an agent shipped as a pinned npm package.
+///
+/// The pinned package runs through `npx` when Node is installed, so the
+/// protocol version stays the one this app was tested with. Without Node the
+/// user's own CLI is used if it is on PATH: native installers, such as Claude
+/// Code's default one, do not install Node, and `npx` would never start.
+pub fn pinned_or_local_command(pinned_npx: &str, local_program: &str) -> String {
+    let npx_found = resolve_executable_path_blocking("npx").is_some();
+    let local_found = !npx_found && resolve_executable_path_blocking(local_program).is_some();
+    choose_pinned_or_local(npx_found, local_found, pinned_npx, local_program)
+}
+
+fn choose_pinned_or_local(
+    npx_found: bool,
+    local_found: bool,
+    pinned_npx: &str,
+    local_program: &str,
+) -> String {
+    if !npx_found && local_found {
+        local_program.to_string()
+    } else {
+        pinned_npx.to_string()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        CmdOverrides, CommandBuilder, apply_overrides, command_is_available, redacted_command,
+        CmdOverrides, CommandBuilder, apply_overrides, choose_pinned_or_local,
+        command_is_available, redacted_command,
     };
+
+    #[test]
+    fn pinned_package_is_used_when_node_is_installed() {
+        let pinned = "npx -y @anthropic-ai/claude-code@2.1.161";
+        assert_eq!(choose_pinned_or_local(true, true, pinned, "claude"), pinned);
+        assert_eq!(
+            choose_pinned_or_local(true, false, pinned, "claude"),
+            pinned
+        );
+    }
+
+    #[test]
+    fn local_cli_is_used_when_node_is_missing() {
+        let pinned = "npx -y @anthropic-ai/claude-code@2.1.161";
+        assert_eq!(
+            choose_pinned_or_local(false, true, pinned, "claude"),
+            "claude"
+        );
+        assert_eq!(
+            choose_pinned_or_local(false, false, pinned, "claude"),
+            pinned
+        );
+    }
 
     fn quoted_current_executable() -> String {
         format!(

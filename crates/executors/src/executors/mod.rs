@@ -33,8 +33,8 @@ use crate::{
     executors::{
         amp::Amp, antigravity::Antigravity, claude::ClaudeCode, codex::Codex, copilot::Copilot,
         cursor::CursorAgent, deepseek_harness::DeepseekHarness, droid::Droid, gemini::Gemini,
-        hermes::Hermes, kimi::KimiCode, kiro::KiroCli, opencode::Opencode, pi::Pi,
-        qoder::QoderCli, qwen::QwenCode,
+        hermes::Hermes, kimi::KimiCode, kiro::KiroCli, opencode::Opencode, pi::Pi, qoder::QoderCli,
+        qwen::QwenCode,
     },
     logs::utils::patch,
     mcp_config::{McpConfig, MemberMcpConfig},

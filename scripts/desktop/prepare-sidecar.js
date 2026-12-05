@@ -1,6 +1,7 @@
 const { spawnSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+const { assertPortableMacBinary } = require('./sidecar-links');
 
 const args = process.argv.slice(2);
 const isRelease = args.includes('--release');
@@ -67,6 +68,15 @@ if (result.status !== 0) {
 if (!fs.existsSync(binPath)) {
   console.error(`Expected backend binary not found at ${binPath}`);
   process.exit(1);
+}
+
+if (isRelease) {
+  try {
+    assertPortableMacBinary(binPath);
+  } catch (error) {
+    console.error(error.message);
+    process.exit(1);
+  }
 }
 
 fs.mkdirSync(outDir, { recursive: true });

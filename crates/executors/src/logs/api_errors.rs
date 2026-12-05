@@ -173,8 +173,11 @@ pub fn classify_limit_signal(
     } else {
         detect_api_error(content)
     };
-    let provider = provider_from_error_type(error_type)
-        .or_else(|| detected.as_ref().and_then(|d| provider_from_error_type(Some(&d.error_type))));
+    let provider = provider_from_error_type(error_type).or_else(|| {
+        detected
+            .as_ref()
+            .and_then(|d| provider_from_error_type(Some(&d.error_type)))
+    });
 
     let is_hard = lowered.contains("insufficient_quota")
         || lowered.contains("insufficient credit")
@@ -217,7 +220,10 @@ pub fn classify_limit_signal(
         || lowered.contains("频率限制")
         || lowered.contains("请求过于频繁")
         || lowered.contains("并发超限")
-        || matches!(error_type, Some(NormalizedEntryError::RateLimitExceeded { .. }))
+        || matches!(
+            error_type,
+            Some(NormalizedEntryError::RateLimitExceeded { .. })
+        )
         || matches!(
             detected.as_ref().map(|d| &d.error_type),
             Some(NormalizedEntryError::RateLimitExceeded { .. })

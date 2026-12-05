@@ -11,7 +11,7 @@ use std::{
 use chrono::{DateTime, Utc};
 use dashmap::DashMap;
 use executors::{
-    command::{CmdOverrides, CommandBuilder, redacted_command},
+    command::{CmdOverrides, CommandBuilder, command_is_available, redacted_command},
     env::ExecutionEnv,
     executors::{
         AcpModelFallback, AcpProbeAuthState, AvailabilityInfo, BaseCodingAgent, CodingAgent,
@@ -1058,12 +1058,12 @@ fn version_command_base(executor: &CodingAgent) -> Option<String> {
             if config.claude_code_router.unwrap_or(false) {
                 "npx -y @musistudio/claude-code-router@2.0.0".to_string()
             } else {
-                "npx -y @anthropic-ai/claude-code@2.1.161".to_string()
+                executors::executors::claude::base_command(false)
             }
         }
         CodingAgent::Amp(_) => "amp".to_string(),
         CodingAgent::Gemini(_) => "gemini".to_string(),
-        CodingAgent::Codex(_) => Codex::base_command().to_string(),
+        CodingAgent::Codex(_) => Codex::base_command(),
         CodingAgent::Opencode(_) => {
             format!("npx -y opencode-ai@{}", Opencode::PACKAGE_VERSION)
         }
@@ -1539,7 +1539,7 @@ fn build_status(
     let installed = availability.is_available();
     let executable = installed
         && config.run_mode != AgentRunMode::Disabled
-        && runtime_dependencies_available(runner, dependency_availability);
+        && launch_command_available(runner, &configured_base, dependency_availability);
     let mut auth_env = ExecutionEnv::new(Default::default(), false, String::new());
     auth_env.merge(&config.env_json);
     let auth_state = if let Some(auth_state) = discovery.and_then(|entry| entry.auth_state) {
@@ -1669,6 +1669,33 @@ fn runtime_dependency_requirement(runner: BaseCodingAgent) -> RuntimeDependencyR
         | BaseCodingAgent::Gemini
         | BaseCodingAgent::QwenCode => RuntimeDependencyRequirement::NodeAndNpm,
         _ => RuntimeDependencyRequirement::None,
+    }
+}
+
+/// Whether the command this runner will launch can start on this machine.
+///
+/// A command that runs the agent's own CLI only needs that CLI on PATH, so a
+/// native install (no Node) is runnable. Commands launched through npx, npm or
+/// node keep the Node toolchain requirement.
+fn launch_command_available(
+    runner: BaseCodingAgent,
+    base: &CodingAgent,
+    availability: RuntimeDependencyAvailability,
+) -> bool {
+    let Some(command) = version_command_base(base) else {
+        return runtime_dependencies_available(runner, availability);
+    };
+    let program = command
+        .split_whitespace()
+        .next()
+        .map(|program| program.trim_matches(|c| c == '\'' || c == '"'))
+        .and_then(|program| std::path::Path::new(program).file_name())
+        .and_then(|name| name.to_str())
+        .unwrap_or_default();
+    if runner == BaseCodingAgent::Pi || matches!(program, "npx" | "npm" | "node") {
+        runtime_dependencies_available(runner, availability)
+    } else {
+        command_is_available(&command, &CmdOverrides::default())
     }
 }
 

@@ -56,11 +56,11 @@ use crate::{
 const CLAUDE_CODE_ROUTER_BASE_COMMAND: &str = "npx -y @musistudio/claude-code-router@2.0.0 code";
 const CLAUDE_CODE_BASE_COMMAND: &str = "npx -y @anthropic-ai/claude-code@2.1.161";
 
-fn base_command(claude_code_router: bool) -> &'static str {
+pub fn base_command(claude_code_router: bool) -> String {
     if claude_code_router {
-        CLAUDE_CODE_ROUTER_BASE_COMMAND
+        CLAUDE_CODE_ROUTER_BASE_COMMAND.to_string()
     } else {
-        CLAUDE_CODE_BASE_COMMAND
+        crate::command::pinned_or_local_command(CLAUDE_CODE_BASE_COMMAND, "claude")
     }
 }
 
@@ -150,7 +150,7 @@ impl ClaudeCode {
 
         let configured_base = base_command(self.claude_code_router.unwrap_or(false));
         #[cfg(test)]
-        let configured_base = self.test_base_command.as_deref().unwrap_or(configured_base);
+        let configured_base = self.test_base_command.clone().unwrap_or(configured_base);
         let mut builder = CommandBuilder::new(configured_base).params(["-p"]);
 
         let plan = self.plan.unwrap_or(false);

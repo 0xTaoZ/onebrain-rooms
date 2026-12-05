@@ -448,12 +448,7 @@ fn collect_codex_native_instructions(
         return;
     }
     let updated_at = file_mtime_rfc3339(&agents_path);
-    let body = wrap_imported_markdown(
-        trimmed,
-        BrainImportSource::Codex,
-        &agents_path,
-        &updated_at,
-    );
+    let body = wrap_imported_markdown(trimmed, BrainImportSource::Codex, &agents_path, &updated_at);
     out.push(make_candidate(
         "codex:native:agents-md".to_string(),
         BrainImportSource::Codex,
@@ -525,9 +520,7 @@ fn collect_codex_transcripts(
                         }
                     }
                 }
-                "response_item"
-                    if val["payload"]["type"].as_str() == Some("message") =>
-                {
+                "response_item" if val["payload"]["type"].as_str() == Some("message") => {
                     let role = val["payload"]["role"].as_str().unwrap_or("");
                     if let Some(text) = extract_content_array_text(&val["payload"]["content"]) {
                         if role == "user" {
@@ -579,12 +572,7 @@ fn collect_gemini_native_instructions(
         return;
     }
     let updated_at = file_mtime_rfc3339(&gemini_md);
-    let body = wrap_imported_markdown(
-        trimmed,
-        BrainImportSource::Gemini,
-        &gemini_md,
-        &updated_at,
-    );
+    let body = wrap_imported_markdown(trimmed, BrainImportSource::Gemini, &gemini_md, &updated_at);
     out.push(make_candidate(
         "gemini:native:gemini-md".to_string(),
         BrainImportSource::Gemini,
@@ -720,9 +708,7 @@ fn merge_project_distill(
     }
 
     for prompt in user_texts {
-        if looks_like_rule_or_preference(prompt)
-            && entry.rules.len() < MAX_RULES_PER_PROJECT
-        {
+        if looks_like_rule_or_preference(prompt) && entry.rules.len() < MAX_RULES_PER_PROJECT {
             let compact = compact_line(prompt, 180);
             if !entry.rules.contains(&compact) {
                 entry.rules.push(compact);
@@ -752,7 +738,10 @@ fn push_distilled_candidates(
     out: &mut Vec<BrainImportCandidate>,
 ) {
     for (slug, distill) in grouped {
-        if distill.rules.is_empty() && distill.conclusions.is_empty() && distill.recent_asks.is_empty() {
+        if distill.rules.is_empty()
+            && distill.conclusions.is_empty()
+            && distill.recent_asks.is_empty()
+        {
             continue;
         }
         let target_path = format!("imported/{}/{slug}.md", source.folder());
@@ -1098,7 +1087,10 @@ fn compact_line(text: &str, max_chars: usize) -> String {
 }
 
 fn first_line_or_words(text: &str, max_chars: usize) -> String {
-    let first = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("Decision");
+    let first = text
+        .lines()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("Decision");
     compact_line(first, max_chars)
 }
 
@@ -1148,7 +1140,11 @@ mod tests {
         // 2. Codex AGENTS.md + sessions JSONL
         let codex_dir = tmp.path().join("codex");
         fs::create_dir_all(codex_dir.join("sessions/2026/12/04")).unwrap();
-        fs::write(codex_dir.join("AGENTS.md"), "# Codex Rules\nNever force push.\n").unwrap();
+        fs::write(
+            codex_dir.join("AGENTS.md"),
+            "# Codex Rules\nNever force push.\n",
+        )
+        .unwrap();
         fs::write(
             codex_dir.join("sessions/2026/12/04/rollout-1.jsonl"),
             concat!(
@@ -1176,13 +1172,42 @@ mod tests {
         );
 
         assert_eq!(res.scanned_sources.len(), 3);
-        assert!(res.candidates.iter().any(|c| c.target_path == "imported/claude/alpha-architecture.md"));
-        assert!(res.candidates.iter().any(|c| c.target_path == "imported/claude/alpha.md" && c.markdown_body.contains("必须默认使用中文回复")));
-        assert!(!res.candidates.iter().any(|c| c.markdown_body.contains("SUBAGENT_SHOULD_NOT_APPEAR")));
-        assert!(!res.candidates.iter().any(|c| c.markdown_body.contains("hidden thought")));
-        assert!(res.candidates.iter().any(|c| c.target_path == "imported/codex/agents-instructions.md"));
-        assert!(res.candidates.iter().any(|c| c.target_path == "imported/codex/beta.md"));
-        assert!(res.candidates.iter().any(|c| c.target_path == "imported/gemini/gamma.md"));
+        assert!(
+            res.candidates
+                .iter()
+                .any(|c| c.target_path == "imported/claude/alpha-architecture.md")
+        );
+        assert!(
+            res.candidates
+                .iter()
+                .any(|c| c.target_path == "imported/claude/alpha.md"
+                    && c.markdown_body.contains("必须默认使用中文回复"))
+        );
+        assert!(
+            !res.candidates
+                .iter()
+                .any(|c| c.markdown_body.contains("SUBAGENT_SHOULD_NOT_APPEAR"))
+        );
+        assert!(
+            !res.candidates
+                .iter()
+                .any(|c| c.markdown_body.contains("hidden thought"))
+        );
+        assert!(
+            res.candidates
+                .iter()
+                .any(|c| c.target_path == "imported/codex/agents-instructions.md")
+        );
+        assert!(
+            res.candidates
+                .iter()
+                .any(|c| c.target_path == "imported/codex/beta.md")
+        );
+        assert!(
+            res.candidates
+                .iter()
+                .any(|c| c.target_path == "imported/gemini/gamma.md")
+        );
 
         // Apply first two candidates into Team Brain and verify git + MEMORY.md
         let apply_res = apply_import(
@@ -1202,7 +1227,12 @@ mod tests {
         .unwrap();
         assert_eq!(apply_res.imported_paths.len(), 2);
         let overview = brain::overview(&brain_dir).unwrap();
-        assert!(overview.recent.iter().any(|c| c.message.starts_with("import(")));
+        assert!(
+            overview
+                .recent
+                .iter()
+                .any(|c| c.message.starts_with("import("))
+        );
     }
 
     #[test]
@@ -1225,6 +1255,10 @@ mod tests {
         let saved = brain::read(&brain_dir, &resp.path).unwrap();
         assert!(saved.contains("source: compare_adopt"));
         assert!(saved.contains("winner: @claude"));
-        assert!(brain::read(&brain_dir, "MEMORY.md").unwrap().contains(&resp.path));
+        assert!(
+            brain::read(&brain_dir, "MEMORY.md")
+                .unwrap()
+                .contains(&resp.path)
+        );
     }
 }

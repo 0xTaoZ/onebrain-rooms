@@ -76,11 +76,9 @@ impl Antigravity {
     }
 
     fn build_command_builder(&self) -> Result<CommandBuilder, crate::command::CommandBuildError> {
-        let mut builder = CommandBuilder::new(self.effective_base_command()).extend_params(["acp", "--stdio"]);
-        if self
-            .acp
-            .as_ref()
-            .and_then(|options| options.approval_mode)
+        let mut builder =
+            CommandBuilder::new(self.effective_base_command()).extend_params(["acp", "--stdio"]);
+        if self.acp.as_ref().and_then(|options| options.approval_mode)
             == Some(AcpApprovalMode::AutoAllow)
         {
             builder = builder.extend_params(["--dangerously-skip-permissions"]);
@@ -251,10 +249,7 @@ pub fn parse_agy_models_output(raw: &str) -> Vec<String> {
 
     let mut models = Vec::new();
     for line in trimmed.lines() {
-        let clean = line
-            .trim()
-            .trim_start_matches(['-', '*', '•', ' '])
-            .trim();
+        let clean = line.trim().trim_start_matches(['-', '*', '•', ' ']).trim();
         if clean.is_empty()
             || clean.starts_with("Error:")
             || clean.starts_with("Usage:")
@@ -290,7 +285,13 @@ impl StandardCodingAgentExecutor for Antigravity {
         context: &McpRunContext,
         env: &mut ExecutionEnv,
     ) -> Result<PreparedMcpRun, ExecutorError> {
-        prepare_acp_mcp_for_run(canonical, context, env, &mut self.cmd, "antigravity-acp-mcp")
+        prepare_acp_mcp_for_run(
+            canonical,
+            context,
+            env,
+            &mut self.cmd,
+            "antigravity-acp-mcp",
+        )
     }
 
     fn overlay_acp_execution_options(&mut self, higher_priority: &AcpExecutionOptions) {
@@ -472,7 +473,11 @@ impl StandardCodingAgentExecutor for Antigravity {
     }
 
     fn default_mcp_config_path(&self) -> Option<PathBuf> {
-        dirs::home_dir().map(|home| home.join(".gemini").join("antigravity").join("mcp_config.json"))
+        dirs::home_dir().map(|home| {
+            home.join(".gemini")
+                .join("antigravity")
+                .join("mcp_config.json")
+        })
     }
 
     fn get_availability_info(&self) -> AvailabilityInfo {
@@ -545,8 +550,9 @@ mod tests {
             ]
         );
 
-        let json_models =
-            parse_agy_models_output(r#"{"models":[{"id":"gemini-3-pro"},{"id":"claude-sonnet-4-6"}]}"#);
+        let json_models = parse_agy_models_output(
+            r#"{"models":[{"id":"gemini-3-pro"},{"id":"claude-sonnet-4-6"}]}"#,
+        );
         assert_eq!(json_models, vec!["gemini-3-pro", "claude-sonnet-4-6"]);
     }
 
