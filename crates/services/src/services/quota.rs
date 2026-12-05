@@ -388,9 +388,10 @@ pub fn parse_claude_usage_response(
         return None;
     }
     let now_unix = now.timestamp();
-    let limit_reached = [&primary, &secondary].into_iter().flatten().any(|w| {
-        w.used_percent >= 100.0 && w.resets_at.is_none_or(|reset| reset > now_unix)
-    });
+    let limit_reached = [&primary, &secondary]
+        .into_iter()
+        .flatten()
+        .any(|w| w.used_percent >= 100.0 && w.resets_at.is_none_or(|reset| reset > now_unix));
     let severity_percent = compute_severity(
         primary.as_ref(),
         secondary.as_ref(),
@@ -419,7 +420,10 @@ async fn fetch_claude_quota_uncached() -> Option<RuntimeQuota> {
     let creds = read_claude_credentials().await?;
     let response = HTTP_CLIENT
         .get(CLAUDE_OAUTH_USAGE_URL)
-        .header(reqwest::header::AUTHORIZATION, format!("Bearer {}", creds.token))
+        .header(
+            reqwest::header::AUTHORIZATION,
+            format!("Bearer {}", creds.token),
+        )
         .header("anthropic-beta", CLAUDE_OAUTH_BETA_HEADER)
         .header(reqwest::header::USER_AGENT, CLAUDE_USER_AGENT)
         .send()
@@ -500,7 +504,8 @@ fn learned_or_cooldown_quota(row: &RuntimeQuotaState, now: DateTime<Utc>) -> Opt
             if window_expired {
                 None
             } else {
-                window_start.map(|start| (start + chrono::Duration::minutes(window_mins)).timestamp())
+                window_start
+                    .map(|start| (start + chrono::Duration::minutes(window_mins)).timestamp())
             }
         });
         let primary = Some(QuotaWindow {
@@ -550,7 +555,10 @@ fn learned_or_cooldown_quota(row: &RuntimeQuotaState, now: DateTime<Utc>) -> Opt
             cooldown_until,
             last_hit_kind: row.last_hit_kind.clone(),
             severity_percent: 100.0,
-            observed_at: row.last_hit_at.clone().or_else(|| Some(row.updated_at.clone())),
+            observed_at: row
+                .last_hit_at
+                .clone()
+                .or_else(|| Some(row.updated_at.clone())),
         });
     }
 
@@ -568,10 +576,9 @@ pub fn merge_quotas(
     let mut merged: Vec<RuntimeQuota> = Vec::new();
 
     for q in &mut exact {
-        if let Some(runner_state) = states
-            .iter()
-            .find(|row| row.scope_key == q.scope_key || (row.runner == q.runner && row.model_name.is_none()))
-        {
+        if let Some(runner_state) = states.iter().find(|row| {
+            row.scope_key == q.scope_key || (row.runner == q.runner && row.model_name.is_none())
+        }) {
             let cooldown_until = parse_rfc3339_utc(runner_state.cooldown_until.as_deref())
                 .map(|dt| dt.timestamp())
                 .filter(|&ts| ts > now_unix);
