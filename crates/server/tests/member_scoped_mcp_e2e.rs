@@ -7,8 +7,8 @@
 //! MCP-capable production runners across four offline CLI protocol families:
 //!
 //!   - stdio streaming:      CLAUDE_CODE, AMP, CURSOR_AGENT, COPILOT, DROID
-//!   - ACP stdio:            GEMINI, KIRO_CLI, QWEN_CODE, KIMI_CODE, QODER_CLI, PI, HERMES,
-//!                           ANTIGRAVITY
+//!   - ACP stdio:            GEMINI, KIRO_CLI, QWEN_CODE, KIMI_CODE, QODER_CLI, PI,
+//!     HERMES, ANTIGRAVITY
 //!   - Codex app-server:     CODEX
 //!   - OpenCode local HTTP:  OPENCODE
 //!
