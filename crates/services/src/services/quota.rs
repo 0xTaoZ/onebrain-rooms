@@ -13,7 +13,6 @@ use std::{
     fs::File,
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
-    process::Stdio,
     sync::LazyLock,
     time::Duration,
 };
@@ -288,6 +287,7 @@ fn claude_config_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(".claude"))
 }
 
+#[cfg(target_os = "macos")]
 fn claude_keychain_service_names() -> Vec<String> {
     let base = "Claude Code-credentials".to_string();
     if let Some(config_dir) = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|v| !v.is_empty()) {
@@ -314,9 +314,9 @@ async fn read_claude_credentials() -> Option<ClaudeOAuthCreds> {
         for service in claude_keychain_service_names() {
             let mut cmd = tokio::process::Command::new("security");
             cmd.args(["find-generic-password", "-s", &service, "-w"])
-                .stdin(Stdio::null())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null())
                 .kill_on_drop(true);
             if let Ok(Ok(output)) = tokio::time::timeout(Duration::from_secs(2), cmd.output()).await
                 && output.status.success()
