@@ -7,12 +7,13 @@
   },
   "package": {
     "productName": "OneBrain",
-    "version": "0.2.1"
+    "version": "0.2.3"
   },
   "tauri": {
     "allowlist": {
       "all": false,
       "dialog": {
+        "message": true,
         "open": true
       },
       "window": {
