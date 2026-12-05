@@ -217,20 +217,32 @@ fn parse_claude_version_key(id: &str) -> (u8, u32, u32, String, String) {
         _ => 5,
     };
     let rest: Vec<&str> = parts.collect();
-    let major = rest.first().and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
+    let major = rest
+        .first()
+        .and_then(|s| s.parse::<u32>().ok())
+        .unwrap_or(0);
     let mut minor = 0u32;
     let mut suffix_parts = Vec::new();
     for (idx, token) in rest.iter().enumerate() {
         if idx == 0 && major > 0 {
             continue;
         }
-        if idx == 1 && token.len() <= 2 && let Ok(m) = token.parse::<u32>() {
+        if idx == 1
+            && token.len() <= 2
+            && let Ok(m) = token.parse::<u32>()
+        {
             minor = m;
             continue;
         }
         suffix_parts.push(*token);
     }
-    (family_rank, major, minor, suffix_parts.join("-"), id.to_string())
+    (
+        family_rank,
+        major,
+        minor,
+        suffix_parts.join("-"),
+        id.to_string(),
+    )
 }
 
 /// Human-friendly label for exact Claude model IDs (e.g. `claude-opus-4-6` -> `Opus 4.6`).
@@ -256,7 +268,11 @@ pub fn format_claude_model_label(id: &str) -> String {
     let mut version_parts = Vec::new();
     let mut tail = Vec::new();
     for part in parts {
-        if tail.is_empty() && !part.is_empty() && part.len() <= 2 && part.chars().all(|c| c.is_ascii_digit()) {
+        if tail.is_empty()
+            && !part.is_empty()
+            && part.len() <= 2
+            && part.chars().all(|c| c.is_ascii_digit())
+        {
             version_parts.push(part);
         } else {
             tail.push(part);
@@ -342,9 +358,15 @@ pub fn claude_models_from_sources(
         }
     }
 
-    for candidate in settings_model.into_iter().chain(recent_models.iter().map(String::as_str)) {
+    for candidate in settings_model
+        .into_iter()
+        .chain(recent_models.iter().map(String::as_str))
+    {
         let clean = candidate.trim();
-        if !clean.is_empty() && !matches!(clean, "default" | "best") && seen.insert(clean.to_string()) {
+        if !clean.is_empty()
+            && !matches!(clean, "default" | "best")
+            && seen.insert(clean.to_string())
+        {
             versioned.push(choice(
                 clean,
                 &format_claude_model_label(clean),
@@ -669,8 +691,7 @@ pub fn deepseek_harness_models_from_dirs(
         }
     }
 
-    let dsh_present = dsh_home.is_some_and(|p| p.is_dir())
-        || which::which("dsh").is_ok();
+    let dsh_present = dsh_home.is_some_and(|p| p.is_dir()) || which::which("dsh").is_ok();
     if dsh_present || !discovered.is_empty() {
         for baseline in [
             "deepseek-v4-flash",

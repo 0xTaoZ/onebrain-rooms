@@ -356,8 +356,8 @@ pub fn overview(dir: &Path) -> Result<BrainOverview, BrainError> {
             let text = std::fs::read_to_string(dir.join(rel)).unwrap_or_default();
             let (author, at) = last.get(path.as_str()).copied().unzip();
             let (frontmatter_source, superseded) = parse_frontmatter(&text);
-            let stale = !ALWAYS_READ.contains(&path.as_str())
-                && (superseded || is_stale_timestamp(at));
+            let stale =
+                !ALWAYS_READ.contains(&path.as_str()) && (superseded || is_stale_timestamp(at));
             let source_label = frontmatter_source.or_else(|| author.map(str::to_string));
             BrainFile {
                 always_read: ALWAYS_READ.contains(&path.as_str()),
@@ -628,7 +628,9 @@ mod tests {
         assert!(!active.stale);
 
         let memory = read(&dir, "MEMORY.md").unwrap();
-        assert!(memory.contains("- `decisions/quota-engine.md` - 3-tier quota architecture decision"));
+        assert!(
+            memory.contains("- `decisions/quota-engine.md` - 3-tier quota architecture decision")
+        );
 
         let superseded = write_entry(
             &dir,

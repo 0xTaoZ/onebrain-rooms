@@ -25,8 +25,10 @@ impl RedactionReport {
 }
 
 static PRIVATE_KEY_RE: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\z)")
-        .expect("valid private-key regex")
+    Regex::new(
+        r"(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\z)",
+    )
+    .expect("valid private-key regex")
 });
 static ANTHROPIC_KEY_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"\bsk-ant-[A-Za-z0-9_\-]{20,}").expect("valid anthropic regex"));
@@ -59,8 +61,9 @@ static JWT_RE: Lazy<Regex> = Lazy::new(|| {
 static URL_CREDENTIALS_RE: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"(://)([^/\s:@]{1,64}:[^/\s@]{1,128})(@)").expect("valid url-credentials regex")
 });
-static BEARER_RE: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"(?i)(\bbearer )([A-Za-z0-9_\-\.=+/]{16,})").expect("valid bearer regex"));
+static BEARER_RE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)(\bbearer )([A-Za-z0-9_\-\.=+/]{16,})").expect("valid bearer regex")
+});
 static COOKIE_LINE_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"(?im)(^cookie:\s*)(.+)$").expect("valid cookie line regex"));
 static COOKIE_JSON_RE: Lazy<Regex> =
@@ -90,7 +93,10 @@ fn replace_direct(text: &str, rule: &str, regex: &Regex, report: &mut RedactionR
 }
 
 fn looks_like_placeholder(value: &str) -> bool {
-    if value.chars().any(|c| matches!(c, '(' | ')' | '[' | ']' | '{' | '}' | '%')) {
+    if value
+        .chars()
+        .any(|c| matches!(c, '(' | ')' | '[' | ']' | '{' | '}' | '%'))
+    {
         return true;
     }
     if PLACEHOLDER_RE.is_match(value) {
@@ -201,21 +207,32 @@ mod tests {
     #[test]
     fn redacts_all_provider_canaries_and_assignments() {
         let canaries = [
-            ("anthropic-key", format!("sk-ant-api03-{}", "Zq7".repeat(12))),
+            (
+                "anthropic-key",
+                format!("sk-ant-api03-{}", "Zq7".repeat(12)),
+            ),
             ("openai-key", format!("sk-proj-{}", "Ab9x".repeat(10))),
             ("github-token", format!("ghp_{}", "K2m".repeat(12))),
             ("gitlab-token", format!("glpat-{}", "Xy8z".repeat(8))),
-            ("slack-token", format!("xoxb-{}-{}", "1234567890", "abcdefghij")),
+            (
+                "slack-token",
+                format!("xoxb-{}-{}", "1234567890", "abcdefghij"),
+            ),
             ("aws-access-key", format!("AKIA{}", "QX7Z".repeat(4))),
             ("google-api-key", format!("AIzaSy{}x", "b7Kd".repeat(8))),
             ("stripe-key", format!("sk_live_{}", "4eC39H".repeat(4))),
-            ("huggingface-token", format!("hf_{}kl", "aBcDeFgHiJ".repeat(3))),
+            (
+                "huggingface-token",
+                format!("hf_{}kl", "aBcDeFgHiJ".repeat(3)),
+            ),
             ("npm-token", format!("npm_{}", "a1B2c3".repeat(6))),
             (
                 "jwt",
                 format!(
                     "{}.{}.{}",
-                    "eyJhbGciOiJIUzI1NiJ9", "eyJzdWIiOiIxMjM0NTY3ODkwIn0", "SflKxwRJSMeKKF2QT4fwpMeJf36P"
+                    "eyJhbGciOiJIUzI1NiJ9",
+                    "eyJzdWIiOiIxMjM0NTY3ODkwIn0",
+                    "SflKxwRJSMeKKF2QT4fwpMeJf36P"
                 ),
             ),
             (

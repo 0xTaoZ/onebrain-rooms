@@ -69,7 +69,13 @@ extern "C" fn reopen(_: &Object, _: Sel, _: *mut Object, visible: BOOL) -> BOOL 
         match WindowBuilder::from_config(app, config.clone()).build() {
             Ok(window) => {
                 super::apply_default_webview_zoom(&window);
-                super::wait_for_backend_then_navigate(window, *port);
+                // The startup failure dialog only watches the first launch, so a
+                // reopened window gets its own unobserved ready flag.
+                super::wait_for_backend_then_navigate(
+                    window,
+                    *port,
+                    std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                );
             }
             Err(error) => eprintln!("Could not reopen the OneBrain window: {error}"),
         }

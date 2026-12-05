@@ -359,10 +359,7 @@ mod tests {
     fn scope_key_formats_runner_and_optional_model() {
         assert_eq!(scope_key("CLAUDE_CODE", None), "CLAUDE_CODE");
         assert_eq!(scope_key("CLAUDE_CODE", Some("  ")), "CLAUDE_CODE");
-        assert_eq!(
-            scope_key("KIMI", Some("kimi-k2")),
-            "KIMI::kimi-k2"
-        );
+        assert_eq!(scope_key("KIMI", Some("kimi-k2")), "KIMI::kimi-k2");
     }
 
     #[tokio::test]
@@ -372,15 +369,10 @@ mod tests {
             .unwrap()
             .with_timezone(&Utc);
 
-        let after_ok = RuntimeQuotaState::record_success_usage(
-            &pool,
-            "KIMI",
-            Some("kimi-k2"),
-            10_000,
-            t0,
-        )
-        .await
-        .unwrap();
+        let after_ok =
+            RuntimeQuotaState::record_success_usage(&pool, "KIMI", Some("kimi-k2"), 10_000, t0)
+                .await
+                .unwrap();
         assert_eq!(after_ok.window_tokens, 10_000);
         assert_eq!(after_ok.window_turns, 1);
 
