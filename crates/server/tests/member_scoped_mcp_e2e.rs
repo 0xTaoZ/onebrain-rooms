@@ -1,13 +1,14 @@
 #![cfg(feature = "qa-mode")]
-//! 14-runner offline member-scoped MCP E2E registry.
+//! 15-runner offline member-scoped MCP E2E registry.
 //!
 //! This suite exercises the production chat/workflow run-preparation chain
 //! (`services::member_execution::build_effective_member_executor_for_run`, the
-//! exact function used by `chat_runner` and the workflow runtime) for all 14
+//! exact function used by `chat_runner` and the workflow runtime) for all 15
 //! MCP-capable production runners across four offline CLI protocol families:
 //!
 //!   - stdio streaming:      CLAUDE_CODE, AMP, CURSOR_AGENT, COPILOT, DROID
-//!   - ACP stdio:            GEMINI, KIRO_CLI, QWEN_CODE, KIMI_CODE, QODER_CLI, PI, HERMES
+//!   - ACP stdio:            GEMINI, KIRO_CLI, QWEN_CODE, KIMI_CODE, QODER_CLI, PI, HERMES,
+//!                           ANTIGRAVITY
 //!   - Codex app-server:     CODEX
 //!   - OpenCode local HTTP:  OPENCODE
 //!
@@ -212,6 +213,14 @@ const MCP_E2E_REGISTRY: &[CliMcpE2eCase] = &[
         carrier: "OPENTEAMS_ACP_MCP_SNAPSHOT_PATH -> run/mcp.json",
         global_config_rel: ".hermes/config.yaml",
     },
+    CliMcpE2eCase {
+        runner: BaseCodingAgent::Antigravity,
+        family: ProtocolFamily::AcpStdio,
+        fixture_binary: "agy",
+        fixture_mode: "acp",
+        carrier: "OPENTEAMS_ACP_MCP_SNAPSHOT_PATH -> run/mcp.json",
+        global_config_rel: ".gemini/antigravity/mcp_config.json",
+    },
 ];
 
 /// Production gate: compute the `supports_mcp == true` set from the production
@@ -295,13 +304,13 @@ fn verify_registry_gate(reports: &mut Vec<String>) -> Result<(), String> {
             "DEEPSEEK_HARNESS must not support MCP; got {deepseek:?}"
         ));
     }
-    if production.len() != 14 {
+    if production.len() != 15 {
         return Err(format!(
-            "expected exactly 14 MCP-capable production runners; got {}",
+            "expected exactly 15 MCP-capable production runners; got {}",
             production.len()
         ));
     }
-    reports.push("registry gate: PASS (14 runners, DeepSeek false, diff empty)".to_string());
+    reports.push("registry gate: PASS (15 runners, DeepSeek false, diff empty)".to_string());
     Ok(())
 }
 
@@ -344,6 +353,7 @@ fn install_fixture_bin(root: &Path) -> PathBuf {
         ("qodercli", &acp_source),
         ("pi-acp", &acp_source),
         ("hermes", &acp_source),
+        ("agy", &acp_source),
         ("amp", &stdio_source),
         ("cursor-agent", &stdio_source),
         ("copilot", &stdio_source),
@@ -2321,9 +2331,9 @@ fn main() {
             "execution counts: {:?} (total {total_executed} runner x scenario executions)",
             counters
         ));
-        if total_executed != 14 * 10 {
+        if total_executed != 15 * 10 {
             failures.push(format!(
-                "expected 140 runner x scenario executions, got {total_executed}"
+                "expected 150 runner x scenario executions, got {total_executed}"
             ));
         }
         if counters.len() != 10 {
@@ -2363,7 +2373,7 @@ fn main() {
 
     if failures.is_empty() {
         println!(
-            "member_scoped_mcp_e2e: ALL 14 runners x 10 scenarios PASSED (offline, deterministic)"
+            "member_scoped_mcp_e2e: ALL 15 runners x 10 scenarios PASSED (offline, deterministic)"
         );
         std::process::exit(0);
     }
