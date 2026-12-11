@@ -36,8 +36,21 @@ impl OriginKey {
     }
 }
 
+/// Marker the LAN gate inserts after it has verified the request's Host,
+/// Origin and session cookie. Requests carrying it skip the loopback Host check.
+#[derive(Clone, Copy, Debug)]
+pub struct LanVerifiedRequest;
+
 #[allow(clippy::result_large_err)]
 pub fn validate_origin<B>(req: &mut Request<B>) -> Result<(), Response> {
+    // DNS rebinding guard: a browser on an attacker's site sends the attacker's
+    // hostname as Host, so only loopback hosts (or explicitly allowed origins)
+    // may reach the API without going through the LAN gate.
+    if req.extensions().get::<LanVerifiedRequest>().is_none() && !host_allowed(get_host_header(req))
+    {
+        return Err(forbidden());
+    }
+
     let Some(origin) = get_origin_header(req) else {
         return Ok(());
     };
@@ -98,6 +111,15 @@ fn forbidden() -> Response {
         .status(StatusCode::FORBIDDEN)
         .body(Body::empty())
         .unwrap_or_else(|_| Response::new(Body::empty()))
+}
+
+fn host_allowed(host: Option<&str>) -> bool {
+    let Some(authority) = host.and_then(|host| host.parse::<axum::http::uri::Authority>().ok())
+    else {
+        return false;
+    };
+    let host = normalize_host(authority.host());
+    host == "localhost" || allowed_origins().iter().any(|allowed| allowed.host == host)
 }
 
 fn origin_matches_host(origin: &str, host: &str) -> bool {
@@ -168,14 +190,39 @@ mod tests {
 
     #[test]
     fn no_origin_header_allows_request() {
-        let mut req = make_request(None, Some("example.com"));
+        let mut req = make_request(None, Some("127.0.0.1:3000"));
+        assert!(validate_origin(&mut req).is_ok());
+    }
+
+    #[test]
+    fn non_loopback_host_is_forbidden() {
+        // DNS rebinding: Origin and Host both name the attacker's domain.
+        let cases = [
+            (Some("http://evil.example:3000"), Some("evil.example:3000")),
+            (None, Some("evil.example:3000")),
+            (None, Some("192.168.1.2:3000")),
+            (None, None),
+        ];
+        for (origin, host) in cases {
+            let mut req = make_request(origin, host);
+            assert!(
+                is_forbidden(validate_origin(&mut req)),
+                "{origin:?} {host:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn lan_verified_request_skips_host_check() {
+        let mut req = make_request(Some("https://192.168.1.2:4433"), Some("192.168.1.2:4433"));
+        req.extensions_mut().insert(LanVerifiedRequest);
         assert!(validate_origin(&mut req).is_ok());
     }
 
     #[test]
     fn null_origin_is_forbidden() {
         for null in ["null", "NULL", "Null"] {
-            let mut req = make_request(Some(null), Some("example.com"));
+            let mut req = make_request(Some(null), Some("localhost"));
             assert!(is_forbidden(validate_origin(&mut req)));
         }
     }
@@ -184,10 +231,10 @@ mod tests {
     fn same_origin_allows_request() {
         // HTTP, HTTPS, with port, case-insensitive
         let cases = [
-            ("http://example.com", "example.com"),
-            ("https://example.com", "example.com"),
-            ("http://example.com:8080", "example.com:8080"),
-            ("http://EXAMPLE.COM", "example.com"),
+            ("http://localhost", "localhost"),
+            ("https://localhost", "localhost"),
+            ("http://127.0.0.1:8080", "127.0.0.1:8080"),
+            ("http://LOCALHOST", "localhost"),
         ];
         for (origin, host) in cases {
             let mut req = make_request(Some(origin), Some(host));
@@ -198,11 +245,11 @@ mod tests {
     #[test]
     fn cross_origin_forbidden() {
         let cases = [
-            ("http://unknown.com", "example.com"),         // different host
-            ("http://example.com:8080", "example.com:80"), // different port
-            ("ftp://example.com", "example.com"),          // non-http scheme
-            ("not-a-valid-url", "example.com"),            // invalid URL
-            ("http://example.com", ""),                    // missing host (invalid)
+            ("http://unknown.com", "localhost"),     // different host
+            ("http://evil.example", "localhost:80"), // rebinding-style origin
+            ("ftp://localhost", "localhost"),        // non-http scheme
+            ("not-a-valid-url", "localhost"),        // invalid URL
+            ("http://localhost", ""),                // missing host (invalid)
         ];
         for (origin, host) in cases {
             let host_opt = if host.is_empty() { None } else { Some(host) };
@@ -248,7 +295,7 @@ mod tests {
         );
 
         // Explicit default port matches implicit
-        let mut req = make_request(Some("http://example.com:80"), Some("example.com"));
+        let mut req = make_request(Some("http://localhost:80"), Some("localhost"));
         assert!(validate_origin(&mut req).is_ok());
     }
 }

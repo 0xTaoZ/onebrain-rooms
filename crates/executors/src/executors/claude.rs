@@ -154,8 +154,8 @@ impl ClaudeCode {
         let mut builder = CommandBuilder::new(configured_base).params(["-p"]);
 
         let plan = self.plan.unwrap_or(false);
-        let approvals = self.approvals.unwrap_or(false);
-        if plan && approvals {
+        let approvals = self.approvals_enabled();
+        if plan && self.approvals == Some(true) {
             tracing::warn!("Both plan and approvals are enabled. Plan will take precedence.");
         }
         if plan || approvals {
@@ -211,10 +211,16 @@ impl ClaudeCode {
         Ok(())
     }
 
+    /// Tool approvals are on unless a profile opts out with `"approvals": false`.
+    /// Unattended execution must be an explicit choice, never the default.
+    fn approvals_enabled(&self) -> bool {
+        self.approvals.unwrap_or(true)
+    }
+
     pub fn permission_mode(&self) -> PermissionMode {
         if self.plan.unwrap_or(false) {
             PermissionMode::Plan
-        } else if self.approvals.unwrap_or(false) {
+        } else if self.approvals_enabled() {
             PermissionMode::Default
         } else {
             PermissionMode::BypassPermissions
@@ -248,7 +254,7 @@ impl ClaudeCode {
                     }
                 ]),
             );
-        } else if self.approvals.unwrap_or(false) {
+        } else if self.approvals_enabled() {
             hooks.insert(
                 "PreToolUse".to_string(),
                 serde_json::json!([
