@@ -853,7 +853,7 @@ mod tests {
     }
 
     #[test]
-    fn acp_runners_default_to_full_access() {
+    fn acp_runners_default_to_workspace_only() {
         let profiles = ExecutorConfigs::from_defaults();
 
         for runner in [
@@ -865,7 +865,7 @@ mod tests {
             RunnerKind::DeepseekHarness,
         ] {
             let executor = profiles.get_coding_agent_or_default(&ExecutorProfileId::new(runner));
-            assert!(executor_acp_full_access_enabled(&executor), "{runner}");
+            assert!(!executor_acp_full_access_enabled(&executor), "{runner}");
         }
     }
 

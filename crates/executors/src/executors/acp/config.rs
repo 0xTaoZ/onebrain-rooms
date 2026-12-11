@@ -179,8 +179,10 @@ fn is_model_config_option(option: &AcpConfigOptionSnapshot) -> bool {
 #[serde(rename_all = "snake_case")]
 #[ts(use_ts_enum)]
 pub enum AcpAccessMode {
-    WorkspaceOnly,
+    /// Default: agents stay inside the workspace unless the member is
+    /// explicitly switched to full access.
     #[default]
+    WorkspaceOnly,
     FullAccess,
 }
 
