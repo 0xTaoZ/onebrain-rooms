@@ -75,9 +75,28 @@ pub fn brain_dir() -> PathBuf {
         .join("brain")
 }
 
+/// Serializes every change to the brain repository. Runs of different agents
+/// end at the same time and all write to it; without this, a second `git add`
+/// fails on `index.lock`, or one run's files are written mid-commit of another.
+static BRAIN_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn brain_lock() -> std::sync::MutexGuard<'static, ()> {
+    BRAIN_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 fn git(dir: &Path, args: &[&str], author: Option<&str>) -> Result<String, BrainError> {
     let mut command = Command::new("git");
-    command.arg("-C").arg(dir).args(args);
+    // Never wait on a person: no credential or passphrase prompt, and no
+    // signing even when the user's global git config asks for it.
+    command
+        .args(["-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"])
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .env("GIT_TERMINAL_PROMPT", "0");
     let (name, email) = match author {
         Some(name) => (
             name.to_string(),
@@ -126,6 +145,11 @@ fn is_repo(dir: &Path) -> bool {
 /// Create the brain on first use. An existing folder is only turned into a
 /// git repository when it has none, and its files are never overwritten.
 pub fn ensure_brain(dir: &Path) -> Result<(), BrainError> {
+    let _guard = brain_lock();
+    ensure_brain_locked(dir)
+}
+
+fn ensure_brain_locked(dir: &Path) -> Result<(), BrainError> {
     std::fs::create_dir_all(dir)?;
     for (name, text) in [("AGENTS.md", AGENTS_MD), ("MEMORY.md", MEMORY_MD)] {
         let path = dir.join(name);
@@ -142,7 +166,7 @@ pub fn ensure_brain(dir: &Path) -> Result<(), BrainError> {
     }
     if !is_repo(dir) {
         git(dir, &["init", "-q", "-b", "main"], None)?;
-        commit(dir, None, "Start the team brain")?;
+        commit_locked(dir, None, "Start the team brain")?;
     }
     Ok(())
 }
@@ -150,6 +174,15 @@ pub fn ensure_brain(dir: &Path) -> Result<(), BrainError> {
 /// Commit everything that changed, as `author`. Returns the new commit, or
 /// `None` when nothing changed or the folder is not a git repository.
 pub fn commit(
+    dir: &Path,
+    author: Option<&str>,
+    message: &str,
+) -> Result<Option<String>, BrainError> {
+    let _guard = brain_lock();
+    commit_locked(dir, author, message)
+}
+
+fn commit_locked(
     dir: &Path,
     author: Option<&str>,
     message: &str,
@@ -453,14 +486,18 @@ pub fn write_entry(
     author: &str,
     commit_message: &str,
 ) -> Result<BrainFile, BrainError> {
-    ensure_brain(dir)?;
     let target = inside(dir, rel_path)?;
-    if let Some(parent) = target.parent() {
-        std::fs::create_dir_all(parent)?;
+    {
+        let _guard = brain_lock();
+        ensure_brain_locked(dir)?;
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(&target, content)?;
+        upsert_memory_index(dir, rel_path, summary_line)?;
+        let _ = commit_locked(dir, Some(author), commit_message)?;
     }
-    std::fs::write(&target, content)?;
-    upsert_memory_index(dir, rel_path, summary_line)?;
-    let _ = commit(dir, Some(author), commit_message)?;
+    // Reading the result needs no lock.
     let view = overview(dir)?;
     if let Some(found) = view.files.into_iter().find(|f| f.path == rel_path) {
         return Ok(found);
@@ -495,8 +532,10 @@ pub fn read_at(dir: &Path, rel: &str, commit: &str) -> Result<String, BrainError
 /// Put one file back to how it was in `commit`, recorded as the user's change.
 pub fn restore(dir: &Path, rel: &str, commit: &str) -> Result<Option<String>, BrainError> {
     let text = read_at(dir, rel, commit)?;
-    std::fs::write(inside(dir, rel)?, text)?;
-    self::commit(
+    let target = inside(dir, rel)?;
+    let _guard = brain_lock();
+    std::fs::write(target, text)?;
+    commit_locked(
         dir,
         Some("you"),
         &format!("Restore {rel} to {}", &commit[..commit.len().min(8)]),
@@ -544,6 +583,88 @@ pub fn prompt_note(dir: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn concurrent_commits_do_not_collide_on_the_index_lock() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("brain");
+        ensure_brain(&dir).unwrap();
+
+        let handles: Vec<_> = (0..8)
+            .map(|i| {
+                let dir = dir.clone();
+                std::thread::spawn(move || {
+                    std::fs::write(dir.join(format!("projects/p{i}.md")), format!("# p{i}\n"))
+                        .unwrap();
+                    commit(&dir, Some(&format!("@agent{i}")), &format!("run {i}"))
+                })
+            })
+            .collect();
+        for handle in handles {
+            handle
+                .join()
+                .unwrap()
+                .expect("commit must not fail on index.lock");
+        }
+        let status = git(&dir, &["status", "--porcelain"], None).unwrap();
+        assert!(status.trim().is_empty(), "everything committed: {status}");
+    }
+
+    #[test]
+    fn concurrent_entries_each_commit_their_own_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("brain");
+        let handles: Vec<_> = (0..8)
+            .map(|i| {
+                let dir = dir.clone();
+                std::thread::spawn(move || {
+                    write_entry(
+                        &dir,
+                        &format!("decisions/d{i}.md"),
+                        &format!("# d{i}\n"),
+                        &format!("decision {i}"),
+                        &format!("@agent{i}"),
+                        &format!("decide {i}"),
+                    )
+                })
+            })
+            .collect();
+        for handle in handles {
+            handle
+                .join()
+                .unwrap()
+                .expect("entry must be written and committed");
+        }
+        // Each entry landed in its own commit, under its own author.
+        for i in 0..8 {
+            let log = git(
+                &dir,
+                &["log", "--format=%an", "--", &format!("decisions/d{i}.md")],
+                None,
+            )
+            .unwrap();
+            assert_eq!(log.trim(), format!("@agent{i}"));
+        }
+        let index = read(&dir, "MEMORY.md").unwrap();
+        assert_eq!(
+            (0..8)
+                .filter(|i| index.contains(&format!("decisions/d{i}.md")))
+                .count(),
+            8
+        );
+    }
+
+    #[test]
+    fn commits_never_sign_or_prompt() {
+        let tmp = tempfile::tempdir().unwrap();
+        ensure_brain(tmp.path()).unwrap();
+        // A user config that signs every commit with a program that fails.
+        git(tmp.path(), &["config", "commit.gpgsign", "true"], None).unwrap();
+        git(tmp.path(), &["config", "gpg.program", "false"], None).unwrap();
+        std::fs::write(tmp.path().join("rules/r.md"), "# r\n").unwrap();
+        let commit = commit(tmp.path(), Some("@agent"), "add a rule").unwrap();
+        assert!(commit.is_some(), "the commit is made without signing");
+    }
 
     #[test]
     fn creates_the_brain_and_attributes_changes_to_agents() {
