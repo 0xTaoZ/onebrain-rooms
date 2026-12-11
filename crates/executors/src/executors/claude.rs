@@ -166,6 +166,12 @@ impl ClaudeCode {
                 "--permission-mode={}",
                 PermissionMode::BypassPermissions
             )]);
+        } else if !self.dangerously_skip_permissions.unwrap_or(false) {
+            // Without approvals nobody can answer a prompt, and Claude Code only
+            // accepts a switch to bypass when it starts in bypass. Start in auto
+            // mode instead: routine work runs, risky actions are blocked.
+            builder =
+                builder.extend_params([format!("--permission-mode={}", PermissionMode::Auto)]);
         }
         if self.dangerously_skip_permissions.unwrap_or(false) {
             builder = builder.extend_params(["--dangerously-skip-permissions"]);
@@ -223,8 +229,10 @@ impl ClaudeCode {
             PermissionMode::Plan
         } else if self.approvals_enabled() {
             PermissionMode::Default
-        } else {
+        } else if self.dangerously_skip_permissions.unwrap_or(false) {
             PermissionMode::BypassPermissions
+        } else {
+            PermissionMode::Auto
         }
     }
 
@@ -3254,6 +3262,49 @@ mod tests {
         let control_request_json = r#"{"type":"control_request","request_id":"f559d907-b139-475b-addd-79c05591eb99","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"./gradlew :web:testApi","timeout":300000,"description":"Run API tests"},"permission_suggestions":[{"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"./gradlew :web:testApi:"}],"behavior":"allow","destination":"localSettings"}],"tool_use_id":"toolu_014PR3WXsJfiftSCbjcjEbeM"}}"#;
         let parsed: ClaudeJson = serde_json::from_str(control_request_json).unwrap();
         assert!(matches!(parsed, ClaudeJson::ControlRequest { .. }));
+    }
+    async fn initial_command(executor: &ClaudeCode) -> String {
+        executor
+            .build_command_builder(None)
+            .await
+            .expect("builder")
+            .build_initial()
+            .expect("command")
+            .redacted_display()
+    }
+
+    #[tokio::test]
+    async fn permission_flags_follow_approvals_and_skip_settings() {
+        // Default: approvals go through OneBrain.
+        let executor = test_executor();
+        let command = initial_command(&executor).await;
+        assert!(
+            command.contains("--permission-prompt-tool=stdio"),
+            "{command}"
+        );
+        assert_eq!(executor.permission_mode(), PermissionMode::Default);
+
+        // Approvals off: auto mode from startup, never an unanswerable prompt.
+        let mut executor = test_executor();
+        executor.approvals = Some(false);
+        let command = initial_command(&executor).await;
+        assert!(command.contains("--permission-mode=auto"), "{command}");
+        assert!(!command.contains("--permission-prompt-tool"), "{command}");
+        assert!(!command.contains("bypassPermissions"), "{command}");
+        assert_eq!(executor.permission_mode(), PermissionMode::Auto);
+
+        // Explicit skip: bypass, not auto.
+        executor.dangerously_skip_permissions = Some(true);
+        let command = initial_command(&executor).await;
+        assert!(
+            command.contains("--dangerously-skip-permissions"),
+            "{command}"
+        );
+        assert!(!command.contains("--permission-mode=auto"), "{command}");
+        assert_eq!(
+            executor.permission_mode(),
+            PermissionMode::BypassPermissions
+        );
     }
 }
 

@@ -208,6 +208,9 @@ pub enum PermissionMode {
     AcceptEdits,
     Plan,
     BypassPermissions,
+    /// Claude Code's classifier-reviewed mode: routine work runs without
+    /// prompting, risky actions are blocked.
+    Auto,
 }
 
 impl PermissionMode {
@@ -217,6 +220,7 @@ impl PermissionMode {
             Self::AcceptEdits => "acceptEdits",
             Self::Plan => "plan",
             Self::BypassPermissions => "bypassPermissions",
+            Self::Auto => "auto",
         }
     }
 }
