@@ -1,10 +1,11 @@
 import { AgentProfileSheet } from './AgentProfileSheet';
-import { useId, useState, type ReactNode } from 'react';
-import { ArrowLeft, Brain, FolderKanban, MessageCircle, Plus, Search, Settings, Users, X } from 'lucide-react';
+import { useCallback, useId, useState, type MouseEvent, type ReactNode } from 'react';
+import { ArrowLeft, Brain, FolderKanban, MessageCircle, MoreHorizontal, Plus, Search, Settings, Users, X } from 'lucide-react';
 import { useWorkspace } from '@/context/WorkspaceContext';
 import { AgentCharacterAvatar } from './AgentCharacterAvatar';
 import { MemberActivityHeatmap } from './MemberActivityHeatmap';
 import { openAppPanel } from './AppPanels';
+import { SessionActionsMenu, type SessionMenuAnchor } from './SessionActionsMenu';
 
 /** One line of plain text for a list preview: no Markdown markers or line breaks. */
 const plainPreview = (text: string) =>
@@ -13,7 +14,7 @@ import { QuotaBars, useRuntimeQuota } from './QuotaBars';
 import { openGroupMemberPicker } from '@/lib/teamNavigation';
 import { copyPlainText } from '@/lib/clipboard';
 import { projectDisplayName } from '@/lib/projectDisplay';
-import type { Member, SidebarNavigationTarget } from '@/types';
+import type { Member, Session, SidebarNavigationTarget } from '@/types';
 
 export function PaperMemberAvatar({ member }: { member: Member }) {
   return <span className="paper-person-avatar"><AgentCharacterAvatar identity={`${member.runner ?? ''} ${member.name} ${member.modelName}`}>{member.avatar}</AgentCharacterAvatar></span>;
@@ -41,6 +42,20 @@ export function PaperChatSidebar({ activePage, workspaceNavigation, onSessionSel
   const [showWorkspace, setShowWorkspace] = useState(false);
   const [editingMemberId, setEditingMemberId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
+  const [sessionMenu, setSessionMenu] = useState<SessionMenuAnchor | null>(null);
+  const closeSessionMenu = useCallback(() => setSessionMenu(null), []);
+  // Right-click, the menu key or Shift+F10 open the row's own menu instead of the webview's "Reload".
+  const openSessionMenu = (session: Session, event: MouseEvent<HTMLElement>, fromButton = false) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const rect = event.currentTarget.getBoundingClientRect();
+    const fromKeyboard = event.clientX === 0 && event.clientY === 0;
+    setSessionMenu(current => fromButton && current?.session.id === session.id ? null : {
+      session,
+      x: fromButton || fromKeyboard ? rect.right - 180 : event.clientX,
+      y: fromButton || fromKeyboard ? rect.bottom + 4 : event.clientY,
+    });
+  };
   const visibleMembers = membersAsync.loading || membersAsync.error ? [] : members;
   const selectedMember = visibleMembers.find(member => member.id === selectedMemberId);
   // Pages such as settings or the shared brain keep the chat list beside them.
@@ -52,6 +67,7 @@ export function PaperChatSidebar({ activePage, workspaceNavigation, onSessionSel
 
   return (
     <div className="paper-navigation">
+      <SessionActionsMenu anchor={sessionMenu} onClose={closeSessionMenu} />
       {editingMemberId && <AgentProfileSheet key={editingMemberId} memberId={editingMemberId} onClose={() => setEditingMemberId(null)} />}
       <nav className="paper-agent-rail" aria-label={zh ? (locale === 'zh-TW' ? '成員與工作台' : '成员与工作台') : 'Members and workspace'}>
         <button type="button" className="paper-rail-person" aria-pressed={!navigationVisible && !selectedMember} onClick={showChats}>
@@ -112,14 +128,18 @@ export function PaperChatSidebar({ activePage, workspaceNavigation, onSessionSel
                 const active = session.id === activeSessionId;
                 const pending = session.hasPendingApproval || session.hasPendingWorkflowInput || session.hasPendingWorkflowReview;
                 const preview = active && latestMessage ? `${latestMessage.isUser ? (zh ? '你' : 'You') : latestMessage.sender.replace(/^@/, '')}: ${plainPreview(latestMessage.text)}` : session.hasRunningAgent || session.hasRunningWorkflow ? (zh ? (locale === 'zh-TW' ? '成員正在工作' : '成员正在工作') : 'Agents are working') : pending ? (zh ? (locale === 'zh-TW' ? '需要你處理' : '需要你处理') : 'Needs your attention') : (zh ? (locale === 'zh-TW' ? '開啟對話，繼續協作' : '打开会话，继续协作') : 'Open conversation');
-                return <button type="button" key={session.id} className="paper-conversation-row" aria-current={active ? 'page' : undefined} onClick={() => onSessionSelect(session.id)}>
+                const menuOpen = sessionMenu?.session.id === session.id;
+                return <div key={session.id} className="paper-conversation-item" data-menu-open={menuOpen || undefined}>
+                <button type="button" className="paper-conversation-row" aria-current={active ? 'page' : undefined} onClick={() => onSessionSelect(session.id)} onContextMenu={event => openSessionMenu(session, event)}>
                   <span className={`paper-group-avatar ${active && visibleMembers.length ? 'paper-group-avatar-grid' : ''}`}>
                     {active && visibleMembers.length ? visibleMembers.slice(0, 3).map(member => <PaperMemberAvatar key={member.id} member={member} />) : <Users size={25} />}
                     {active && visibleMembers.length > 0 && <span className="paper-mini-self">{zh ? '我' : 'Me'}</span>}
                   </span>
                   <span className="paper-conversation-copy"><span className="paper-conversation-title">{session.title}</span><span className="paper-conversation-preview">{preview}</span></span>
                   {(session.hasUnreadAgentCompletion || pending) && <span className="paper-unread-dot" aria-label={zh ? (locale === 'zh-TW' ? '有待處理訊息' : '有待处理消息') : 'Unread activity'} />}
-                </button>;
+                </button>
+                <button type="button" className="paper-conversation-more" aria-haspopup="menu" aria-expanded={menuOpen} aria-label={zh ? (locale === 'zh-TW' ? `「${session.title}」的更多操作` : `「${session.title}」的更多操作`) : `More actions for ${session.title}`} onClick={event => openSessionMenu(session, event, true)}><MoreHorizontal size={18} /></button>
+                </div>;
               })}
               {!sessionsAsync.loading && !sessionsAsync.error && sessions.length === 0 && <p className="paper-list-notice">{zh ? (locale === 'zh-TW' ? '還沒有群聊，點選「建群」開始。' : '还没有群聊，点击「建群」开始。') : 'Create your first group to start.'}</p>}
             </> : <>
