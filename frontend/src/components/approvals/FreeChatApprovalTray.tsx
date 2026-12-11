@@ -319,15 +319,15 @@ export const FreeChatApprovalTray: React.FC<FreeChatApprovalTrayProps> = ({
     <section className="mx-3 mb-2 overflow-hidden rounded-xl border border-[var(--hairline)] bg-[var(--surface-1)]">
       {acknowledgement && (
         <div className="border-b border-[var(--hairline)] p-3 text-sm" role="alert">
-          <p>{locale === 'zh' ? '上一次任务还没收口' : 'The previous task still needs attention'}</p>
+          <p>{(locale === 'zh' || locale === 'zh-TW') ? (locale === 'zh-TW' ? '上一次任務還沒收口' : '上一次任务还没收口') : 'The previous task still needs attention'}</p>
           {showPending && <div className="my-2 text-xs text-[var(--ink-subtle)]">
-            <p>{locale === 'zh' ? '未完成投递：' : 'Pending deliveries: '}{acknowledgement.pending.active_count}</p>
+            <p>{(locale === 'zh' || locale === 'zh-TW') ? (locale === 'zh-TW' ? '未完成投遞：' : '未完成投递：') : 'Pending deliveries: '}{acknowledgement.pending.active_count}</p>
             <ul>{acknowledgement.pending.items.map(item => <li key={item.id}>{item.title}</li>)}</ul>
           </div>}
           {acknowledgement.error && <p role="alert">{acknowledgement.error}</p>}
           <div className="mt-2 flex gap-2">
-            <button type="button" onClick={() => setShowPending(value => !value)} className="rounded-lg border border-[var(--hairline)] px-3 py-1.5">{locale === 'zh' ? '看一下' : 'Review'}</button>
-            <button type="button" disabled={acknowledgement.busy} onClick={() => void acknowledgement.retry()} className="rounded-lg bg-[var(--primary)] px-3 py-1.5 text-[var(--on-primary)] disabled:opacity-50">{locale === 'zh' ? '仍然派' : 'Dispatch anyway'}</button>
+            <button type="button" onClick={() => setShowPending(value => !value)} className="rounded-lg border border-[var(--hairline)] px-3 py-1.5">{(locale === 'zh' || locale === 'zh-TW') ? '看一下' : 'Review'}</button>
+            <button type="button" disabled={acknowledgement.busy} onClick={() => void acknowledgement.retry()} className="rounded-lg bg-[var(--primary)] px-3 py-1.5 text-[var(--on-primary)] disabled:opacity-50">{(locale === 'zh' || locale === 'zh-TW') ? '仍然派' : 'Dispatch anyway'}</button>
           </div>
         </div>
       )}

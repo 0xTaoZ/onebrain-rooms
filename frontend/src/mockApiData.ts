@@ -445,6 +445,7 @@ export const mockDialogOptions: DialogOptionsMock = {
 
 export const mockSettingsOptions: SettingsOptionsMock = {
   languages: [
+    { code: 'zh-TW', label: '繁體中文（台灣）' },
     { code: 'zh', label: 'Chinese' },
     { code: 'en', label: 'English' },
     { code: 'ja', label: 'Japanese' },

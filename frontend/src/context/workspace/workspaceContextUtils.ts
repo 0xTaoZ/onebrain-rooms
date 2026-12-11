@@ -483,6 +483,7 @@ export const themePreferenceToConfig = (
 export const resolveBrowserLocale = (): Locale => {
   if (typeof navigator === 'undefined') return 'zh';
   const language = navigator.language.toLowerCase();
+  if (/^zh-(tw|hk|mo|hant)/.test(language)) return 'zh-TW';
   if (language.startsWith('en')) return 'en';
   if (language.startsWith('ja')) return 'ja';
   if (language.startsWith('ko')) return 'ko';
@@ -504,8 +505,9 @@ export const localeFromConfig = (language: Config['language']): Locale => {
     case 'ES':
       return 'es';
     case 'ZH_HANS':
-    case 'ZH_HANT':
       return 'zh';
+    case 'ZH_HANT':
+      return 'zh-TW';
     case 'BROWSER':
     default:
       return resolveBrowserLocale();
@@ -524,6 +526,8 @@ export const localeToConfig = (locale: Locale): Config['language'] => {
       return 'FR';
     case 'es':
       return 'ES';
+    case 'zh-TW':
+      return 'ZH_HANT';
     case 'zh':
     default:
       return 'ZH_HANS';
