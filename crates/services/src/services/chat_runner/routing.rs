@@ -9,10 +9,10 @@ use std::collections::{HashMap, HashSet};
 
 use uuid::Uuid;
 
-/// `@所有人`, `@大家`, `@all` or `@everyone`: ask every member once.
+/// `@所有人`, `@大家`, `@全體`/`@全体`, `@all` or `@everyone`: ask every member once.
 pub(super) fn is_everyone_handle(handle: &str) -> bool {
     let lower = handle.trim_start_matches('@').to_lowercase();
-    matches!(lower.as_str(), "all" | "everyone" | "所有人" | "大家" | "全体")
+    matches!(lower.as_str(), "all" | "everyone" | "所有人" | "大家" | "全体" | "全體")
 }
 
 pub(super) struct RouteCandidate<'a> {
@@ -138,7 +138,7 @@ mod tests {
 
     #[test]
     fn everyone_handles_are_recognised() {
-        for handle in ["all", "@everyone", "所有人", "大家", "ALL"] {
+        for handle in ["all", "@everyone", "所有人", "大家", "全体", "@全體", "ALL"] {
             assert!(is_everyone_handle(handle), "{handle}");
         }
         assert!(!is_everyone_handle("allison"));
