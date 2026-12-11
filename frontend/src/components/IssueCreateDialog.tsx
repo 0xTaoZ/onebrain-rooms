@@ -28,7 +28,7 @@ import {
   labelColor,
   labelDisplayName,
   type IssueDetailTranslator,
-} from '@/pages/IssueDetailPage';
+} from '@/pages/issueLabels';
 import type {
   BackendChatSession,
   ProjectWorkItemPriority,
