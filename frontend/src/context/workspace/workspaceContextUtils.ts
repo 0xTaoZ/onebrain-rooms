@@ -425,6 +425,17 @@ export const isThemePreference = (
 ): value is ThemePreference =>
   value === 'light' || value === 'paper' || value === 'dark' || value === 'system';
 
+export type PaperScheme = 'light' | 'dark';
+
+/** The paper layout's colours: dark, light, or whatever the system uses. */
+export const resolvePaperScheme = (
+  preference: ThemePreference,
+  systemTheme: Theme,
+): PaperScheme =>
+  preference === 'dark' || (preference === 'system' && systemTheme === 'dark')
+    ? 'dark'
+    : 'light';
+
 export const resolveSystemTheme = (): Theme => {
   if (typeof window === 'undefined') return 'dark';
   return window.matchMedia?.('(prefers-color-scheme: light)').matches

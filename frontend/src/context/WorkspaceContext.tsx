@@ -125,6 +125,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
   const workspaceState = useWorkspaceState();
   const {
     themePreference,
+    paperScheme,
     setThemePreferenceState,
     systemTheme,
     setSystemTheme,
@@ -1805,6 +1806,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         dispatchAcknowledgements,
         requestDispatchAcknowledgement,
         theme,
+        paperScheme,
         themePreference,
         setTheme,
         locale,

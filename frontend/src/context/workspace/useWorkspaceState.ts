@@ -112,6 +112,7 @@ import {
   ACKED_WORKFLOW_ERROR_SESSION_IDS_STORAGE_KEY,
   CHAT_MESSAGE_FONT_SIZE_DEFAULT,
   EMPTY_INBOX_SUMMARY,
+  resolvePaperScheme,
   resolveSystemTheme,
   readInitialThemePreference,
   readSessionIdSet,
@@ -146,10 +147,10 @@ export const useWorkspaceState = () => {
   const [themePreference, setThemePreferenceState] =
     useState<ThemePreference>(readInitialThemePreference);
   const [systemTheme, setSystemTheme] = useState<Theme>(resolveSystemTheme);
-  // OneBrain ships one look: the warm white theme. Older stored choices are ignored.
-  void themePreference;
-  void systemTheme;
+  // OneBrain ships one layout, paper. The preference only picks its colours:
+  // 'dark', 'system' (follow macOS), anything else light.
   const theme = 'paper' as Theme;
+  const paperScheme = resolvePaperScheme(themePreference, systemTheme);
 
   const [locale, setLocaleState] = useState<Locale>(resolveBrowserLocale);
   const [chatMessageFontSize, setChatMessageFontSizeState] =
@@ -698,10 +699,12 @@ export const useWorkspaceState = () => {
 
   useEffect(() => {
     document.body.setAttribute('data-mode', theme);
-    document.documentElement.style.backgroundColor = theme === 'paper' ? '#fbfaf7' : theme === 'light' ? '#fbfbfc' : '#010102';
-    document.documentElement.style.colorScheme = theme === 'dark' ? 'dark' : 'light';
+    document.body.setAttribute('data-paper-scheme', paperScheme);
+    const dark = theme === 'dark' || (theme === 'paper' && paperScheme === 'dark');
+    document.documentElement.style.backgroundColor = theme === 'paper' ? (dark ? '#161514' : '#fbfaf7') : theme === 'light' ? '#fbfbfc' : '#010102';
+    document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
     try { localStorage.setItem('openteams-theme-preference', themePreference); } catch { /* Storage may be disabled. */ }
-  }, [theme, themePreference]);
+  }, [theme, paperScheme, themePreference]);
 
   const makeListSetter =
     <T,>(
@@ -1242,6 +1245,7 @@ export const useWorkspaceState = () => {
 
   return {
     themePreference,
+    paperScheme,
     setThemePreferenceState,
     systemTheme,
     setSystemTheme,

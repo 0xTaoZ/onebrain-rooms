@@ -34,6 +34,8 @@ export interface WorkspaceContextProps {
   requestDispatchAcknowledgement?: (sessionId: string, pending: import('@/lib/chatQueueApi').NeedsAckDetails, retry: () => Promise<void>) => void;
   dispatchAcknowledgements?: Record<string, import('@/lib/chatQueueApi').DispatchAcknowledgement>;
   theme: Theme;
+  /** Colours of the paper layout, after following the system if asked. */
+  paperScheme: import('./workspaceContextUtils').PaperScheme;
   themePreference: ThemePreference;
   setTheme: (theme: ThemePreference) => void;
   locale: Locale;

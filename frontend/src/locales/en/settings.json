@@ -18,6 +18,7 @@
   "settings.appearance.desc": "Manage page language and display preferences.",
   "settings.appearance.lightThemeInverted": "Light theme (Inverted)",
   "settings.appearance.paperTheme": "Warm white theme",
+  "settings.appearance.paperDarkTheme": "Warm dark theme",
   "settings.appearance.pageLanguage": "Page language",
   "settings.appearance.systemTheme": "Follow system",
   "settings.appearance.theme": "Theme",
