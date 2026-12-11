@@ -480,6 +480,13 @@ export const themePreferenceToConfig = (
   theme: ThemePreference,
 ): Config['theme'] => theme.toUpperCase() as Config['theme'];
 
+/** The `<html lang>` for a UI locale; Chinese names its script, as CSS `:lang()` needs. */
+export const htmlLangForLocale = (locale: Locale): string => {
+  // A string, so this also covers a zh-TW locale where one is installed.
+  const code: string = locale;
+  return code === 'zh-TW' ? 'zh-Hant' : code === 'zh' ? 'zh-Hans' : code;
+};
+
 export const resolveBrowserLocale = (): Locale => {
   if (typeof navigator === 'undefined') return 'zh';
   const language = navigator.language.toLowerCase();

@@ -112,6 +112,7 @@ import {
   ACKED_WORKFLOW_ERROR_SESSION_IDS_STORAGE_KEY,
   CHAT_MESSAGE_FONT_SIZE_DEFAULT,
   EMPTY_INBOX_SUMMARY,
+  htmlLangForLocale,
   resolveSystemTheme,
   readInitialThemePreference,
   readSessionIdSet,
@@ -695,6 +696,12 @@ export const useWorkspaceState = () => {
       mediaQuery.removeEventListener?.('change', updateSystemTheme);
     };
   }, []);
+
+  // Glyphs follow the UI language: Traditional or Simplified Chinese, Japanese
+  // and Korean share code points but not shapes.
+  useEffect(() => {
+    document.documentElement.lang = htmlLangForLocale(locale);
+  }, [locale]);
 
   useEffect(() => {
     document.body.setAttribute('data-mode', theme);

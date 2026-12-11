@@ -680,3 +680,32 @@
 .wf-log-panel .wf-log-markdown pre code {
   font-size: 12px;
 }
+
+/* ---------------------------------------------------------------------------
+ * Labels and prose use the UI font, so Chinese labels sit on the same line
+ * height as their neighbours; commands, paths, results and errors stay
+ * monospace. The chat panel uses 13px; the workflow window keeps its 15px.
+ * --------------------------------------------------------------------------- */
+.wf-log-panel,
+.wf-log-panel-inline,
+.wf-log-task-row,
+.wf-log-task-content-text,
+.wf-log-thinking-text,
+.wf-log-collapsed-label,
+.wf-log-collapsed-failures {
+  font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, sans-serif);
+}
+
+.wf-log-panel-inline .wf-log-task-row,
+.wf-log-panel-inline .wf-log-task-content-text,
+.wf-log-panel-inline .wf-log-thinking-text,
+.wf-log-panel-inline .wf-log-collapsed-label,
+.wf-log-panel-inline .wf-log-collapsed-failures {
+  font-size: 13px;
+}
+
+.wf-log-task-target,
+.wf-log-task-result,
+.wf-log-error-block {
+  font-family: var(--font-mono, 'JetBrains Mono', monospace);
+}
