@@ -1,11 +1,11 @@
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     path::{Component, Path, PathBuf},
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
     },
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 use chrono::{DateTime, Utc};
@@ -111,6 +111,69 @@ pub struct WorkspaceChangeBaseline {
     pub git_tree: Option<String>,
     pub untracked_files: Vec<String>,
     journal: Option<WorkspaceChangeJournal>,
+    /// Paths the journal reported while the baseline was being captured, with their state at
+    /// that time. Native watchers (macOS FSEvents in particular) can deliver events for writes
+    /// made just before the watch started, so these may predate the run.
+    startup_paths: HashMap<String, PathStamp>,
+}
+
+/// A path's modification time and size, used to tell whether it changed after the baseline.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PathStamp {
+    modified: Option<SystemTime>,
+    len: u64,
+}
+
+impl PathStamp {
+    async fn read(workspace_path: &Path, relative_path: &str) -> Option<Self> {
+        let metadata = fs::symlink_metadata(workspace_path.join(relative_path))
+            .await
+            .ok()?;
+        Some(Self {
+            modified: metadata.modified().ok(),
+            len: metadata.len(),
+        })
+    }
+}
+
+/// Record the current state of every path the journal has seen so far.
+async fn stamp_startup_paths(
+    workspace_path: &Path,
+    journal: &WorkspaceChangeJournal,
+) -> HashMap<String, PathStamp> {
+    let Ok(paths) = journal.snapshot() else {
+        return HashMap::new();
+    };
+    let mut stamps = HashMap::with_capacity(paths.len());
+    for path in paths {
+        if let Some(stamp) = PathStamp::read(workspace_path, &path).await {
+            stamps.insert(path, stamp);
+        }
+    }
+    stamps
+}
+
+/// Drop journal paths that were already reported during the baseline and have not changed since,
+/// so a file written just before the run started is not attributed to the run.
+async fn without_unchanged_startup_paths(
+    workspace_path: &Path,
+    changed_paths: Vec<String>,
+    startup_paths: &HashMap<String, PathStamp>,
+) -> Vec<String> {
+    if startup_paths.is_empty() {
+        return changed_paths;
+    }
+    let mut kept = Vec::with_capacity(changed_paths.len());
+    for path in changed_paths {
+        let unchanged = match startup_paths.get(&path) {
+            Some(stamp) => PathStamp::read(workspace_path, &path).await.as_ref() == Some(stamp),
+            None => false,
+        };
+        if !unchanged {
+            kept.push(path);
+        }
+    }
+    kept
 }
 
 #[derive(Debug, Clone, Default)]
@@ -150,11 +213,16 @@ pub async fn capture_workspace_change_baseline(workspace_path: &Path) -> Workspa
     } else {
         capture_untracked_file_snapshot(workspace_path).await
     };
+    let startup_paths = match journal.as_ref() {
+        Some(journal) => stamp_startup_paths(workspace_path, journal).await,
+        None => HashMap::new(),
+    };
     tracing::debug!(
         workspace_path = %workspace_path.display(),
         baseline_has_git_tree = git_tree.is_some(),
         baseline_untracked_count = untracked_files.len(),
         baseline_uses_change_journal = journal.is_some(),
+        baseline_startup_path_count = startup_paths.len(),
         "[workspace_change_capture] Captured workspace change baseline"
     );
 
@@ -162,6 +230,7 @@ pub async fn capture_workspace_change_baseline(workspace_path: &Path) -> Workspa
         git_tree,
         untracked_files,
         journal,
+        startup_paths,
     }
 }
 
@@ -218,10 +287,18 @@ pub async fn capture_workspace_change_delta(
             // before the executor exited. This is completion-path latency, not baseline latency.
             tokio::time::sleep(Duration::from_millis(100)).await;
             match journal.snapshot() {
-                Ok(changed_paths) => (
-                    capture_untracked_files_for_paths(workspace_path, &changed_paths).await,
-                    false,
-                ),
+                Ok(changed_paths) => {
+                    let changed_paths = without_unchanged_startup_paths(
+                        workspace_path,
+                        changed_paths,
+                        &baseline.startup_paths,
+                    )
+                    .await;
+                    (
+                        capture_untracked_files_for_paths(workspace_path, &changed_paths).await,
+                        false,
+                    )
+                }
                 Err(()) => {
                     tracing::warn!(
                         workspace_path = %workspace_path.display(),
@@ -797,6 +874,71 @@ mod tests {
             vec!["current-session.txt".to_string()]
         );
         assert!(!delta.untracked_capture_incomplete);
+    }
+
+    #[tokio::test]
+    async fn startup_paths_are_dropped_only_while_unchanged() {
+        let tempdir = tempfile::tempdir().expect("create tempdir");
+        let workspace = tempdir.path();
+        std::fs::write(workspace.join("before-run.txt"), "old\n").expect("write before-run");
+        std::fs::write(workspace.join("edited-in-run.txt"), "old\n").expect("write edited");
+
+        let mut startup_paths = HashMap::new();
+        for path in ["before-run.txt", "edited-in-run.txt"] {
+            let stamp = PathStamp::read(workspace, path).await.expect("stamp path");
+            startup_paths.insert(path.to_string(), stamp);
+        }
+
+        // The run rewrites one startup path (size changes) and creates a new file.
+        std::fs::write(workspace.join("edited-in-run.txt"), "changed by run\n")
+            .expect("rewrite edited");
+        std::fs::write(workspace.join("new-in-run.txt"), "new\n").expect("write new");
+
+        let kept = without_unchanged_startup_paths(
+            workspace,
+            vec![
+                "before-run.txt".to_string(),
+                "edited-in-run.txt".to_string(),
+                "new-in-run.txt".to_string(),
+            ],
+            &startup_paths,
+        )
+        .await;
+
+        assert_eq!(
+            kept,
+            vec![
+                "edited-in-run.txt".to_string(),
+                "new-in-run.txt".to_string()
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn delta_keeps_preexisting_untracked_file_modified_during_run() {
+        let tempdir = tempfile::tempdir().expect("create tempdir");
+        let repo_path = tempdir.path().join("repo");
+        let git = GitService::new();
+        git.initialize_repo_with_main_branch(&repo_path)
+            .expect("init repo");
+        std::fs::write(repo_path.join("tracked.txt"), "tracked\n").expect("write tracked");
+        git.commit(&repo_path, "baseline").expect("commit baseline");
+
+        std::fs::write(repo_path.join("notes.txt"), "before\n").expect("write notes");
+        let baseline = capture_workspace_change_baseline(&repo_path).await;
+        assert!(baseline.uses_change_journal());
+
+        std::fs::write(repo_path.join("notes.txt"), "before\nedited by run\n").expect("edit notes");
+        let run_dir = tempdir.path().join("run-record");
+        tokio::fs::create_dir_all(&run_dir)
+            .await
+            .expect("create run dir");
+
+        let delta =
+            capture_workspace_change_delta(&repo_path, &run_dir, Uuid::new_v4(), 1, &baseline)
+                .await;
+
+        assert_eq!(delta.untracked_files, vec!["notes.txt".to_string()]);
     }
 
     #[tokio::test]
