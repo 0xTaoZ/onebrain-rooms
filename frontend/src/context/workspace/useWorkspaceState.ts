@@ -112,6 +112,7 @@ import {
   ACKED_WORKFLOW_ERROR_SESSION_IDS_STORAGE_KEY,
   CHAT_MESSAGE_FONT_SIZE_DEFAULT,
   EMPTY_INBOX_SUMMARY,
+  htmlLangForLocale,
   resolvePaperScheme,
   resolveSystemTheme,
   readInitialThemePreference,
@@ -696,6 +697,14 @@ export const useWorkspaceState = () => {
       mediaQuery.removeEventListener?.('change', updateSystemTheme);
     };
   }, []);
+
+  // Glyphs follow the UI language: Traditional or Simplified Chinese, Japanese
+  // and Korean share code points but not shapes. boot.js reads the cached code.
+  useEffect(() => {
+    const lang = htmlLangForLocale(locale);
+    document.documentElement.lang = lang;
+    try { localStorage.setItem('openteams-html-lang', lang); } catch { /* Storage may be disabled. */ }
+  }, [locale]);
 
   useEffect(() => {
     document.body.setAttribute('data-mode', theme);

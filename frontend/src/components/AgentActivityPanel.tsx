@@ -59,8 +59,6 @@ interface AgentActivityPanelProps {
   collapseThinking?: boolean;
 }
 
-/** Longest first-line preview shown on a folded thinking row. */
-const THINKING_PREVIEW_MAX = 80;
 
 const AGENT_ACTIVITY_AUTO_SCROLL_IDLE_MS = 30000;
 const AGENT_ACTIVITY_BOTTOM_THRESHOLD_PX = 8;
@@ -433,7 +431,8 @@ const MarkdownBlockItem: React.FC<{
 );
 
 /**
- * A run of reasoning, folded by default. The markdown is parsed only while
+ * A run of reasoning, folded to its label alone: a preview of its first line
+ * read like the start of the reply. The markdown is parsed only while
  * open, so streaming thousands of words of thinking costs nothing when closed.
  */
 const ThinkingBlockItem: React.FC<{
@@ -441,17 +440,6 @@ const ThinkingBlockItem: React.FC<{
   label: string;
 }> = ({ rows, label }) => {
   const [open, setOpen] = useState(false);
-  const firstLine =
-    rows
-      .map((row) => row.content.trim())
-      .find(Boolean)
-      ?.split(/\r\n|\r|\n/u)[0]
-      ?.replace(/[*_`#>]/g, "")
-      .trim() ?? "";
-  const preview =
-    firstLine.length > THINKING_PREVIEW_MAX
-      ? `${firstLine.slice(0, THINKING_PREVIEW_MAX)}…`
-      : firstLine;
   return (
     <details
       className="wf-log-collapsed-group wf-log-thinking-group"
@@ -462,10 +450,7 @@ const ThinkingBlockItem: React.FC<{
         <span className="wf-log-task-status">
           <ChevronRight className="wf-log-task-chevron" />
         </span>
-        <span className="wf-log-collapsed-label">
-          {label}
-          {preview && <span className="wf-log-thinking-preview"> · {preview}</span>}
-        </span>
+        <span className="wf-log-collapsed-label">{label}</span>
       </summary>
       {open && (
         <div className="wf-log-thinking-body">

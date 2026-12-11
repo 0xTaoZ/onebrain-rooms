@@ -957,6 +957,7 @@ body[data-mode="paper"][data-paper-scheme="dark"] {
   --ink-muted: #ffffffa6;
   --ink-subtle: #ffffffb3;
   --ink-tertiary: #ffffff8a;
+  --ink-body: #e3e2df;
   --primary: #0a84ff;
   --primary-hover: #409cff;
   --primary-focus: #0a84ff;

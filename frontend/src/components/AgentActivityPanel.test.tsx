@@ -45,15 +45,14 @@ const lines = [
   line('error', 'VISIBLE_ERROR happened'),
 ];
 
-// Folded by default: the label and a preview show, the reasoning body does not.
+// Folded by default to its label alone: no preview that reads like the reply.
 const folded = renderToStaticMarkup(
   <AgentActivityPanel lines={lines} labels={labels} translate={translate} />,
 );
 assert.match(folded, /<details class="wf-log-collapsed-group wf-log-thinking-group">/);
-assert.match(folded, /思考過程/);
-assert.match(folded, /wf-log-thinking-preview/);
+assert.match(folded, /<span class="wf-log-collapsed-label">思考過程<\/span>/);
+assert.doesNotMatch(folded, /SECRET_REASONING/);
 assert.doesNotMatch(folded, /wf-log-thinking-body/);
-assert.doesNotMatch(folded, /next line/);
 // Headers, replies and errors stay visible.
 assert.match(folded, /wf-log-thinking-text[^>]*>.*Inspecting files/);
 assert.match(folded, /VISIBLE_REPLY/);

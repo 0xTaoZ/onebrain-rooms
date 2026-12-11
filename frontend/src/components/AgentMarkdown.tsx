@@ -13,14 +13,20 @@ interface AgentMarkdownParts {
   markdown: string;
 }
 
+/**
+ * Pull the recipients off the start of the reply. Only the first non-empty
+ * line is addressing; an `@name` opening a later line is part of the text.
+ */
 export const extractAgentMarkdownParts = (
   content: string,
 ): AgentMarkdownParts => {
   const seenMentions = new Set<string>();
   const mentions: string[] = [];
-  const markdown = content
-    .split(/\r?\n/)
-    .map((line) => {
+  const lines = content.split(/\r?\n/);
+  const firstLine = lines.findIndex((line) => line.trim() !== "");
+  const markdown = lines
+    .map((line, index) => {
+      if (index !== firstLine) return line;
       const match = line.match(
         /^(\s*@[\p{L}\p{N}_-]+(?=\s|$)\s*)+/u,
       );
@@ -70,7 +76,7 @@ const markdownComponents: Components = {
     );
   },
   p({ children }) {
-    return <p className="my-2 first:mt-0 last:mb-0">{children}</p>;
+    return <p className="my-3 first:mt-0 last:mb-0">{children}</p>;
   },
   h1({ children }) {
     return (
@@ -136,7 +142,7 @@ const markdownComponents: Components = {
   },
   code({ children }) {
     return (
-      <code className="break-words rounded border border-[var(--mono-border)] bg-[var(--mono-bg)] px-1 py-0.5 font-mono text-[0.95em] font-medium text-[var(--ink)] [overflow-wrap:anywhere]">
+      <code className="break-words rounded bg-[var(--mono-bg)] px-[0.3em] py-0 font-mono text-[0.85em] font-normal text-[var(--ink)] [-webkit-box-decoration-break:clone] [box-decoration-break:clone] [overflow-wrap:anywhere]">
         {children}
       </code>
     );
@@ -190,7 +196,7 @@ export const AgentMarkdown: React.FC<AgentMarkdownProps> = ({
 
   return (
     <div
-      className="min-w-0 max-w-full break-words leading-relaxed text-[var(--ink-muted)] select-text"
+      className="min-w-0 max-w-full break-words leading-relaxed text-[var(--ink-body,var(--ink))] [text-autospace:normal] select-text"
       style={markdownStyle}
     >
       {parts.mentions.length > 0 && (
