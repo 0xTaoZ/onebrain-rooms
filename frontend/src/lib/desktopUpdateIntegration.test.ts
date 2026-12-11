@@ -243,7 +243,7 @@ async function main() {
 
   const appSource = read('../App.tsx');
   const updateHookSource = read('../hooks/useVersionUpdate.ts');
-  const guideSource = read('../components/onboarding/OnboardingGuide.tsx');
+  const updatePageSource = read('../components/version-update/VersionUpdatePage.tsx');
   const presentationSource = read('./updatePresentation.ts');
   const apiSource = read('./api.ts');
   const desktopApiSource = read('./desktopUpdateApi.ts');
@@ -255,11 +255,11 @@ async function main() {
   assert(desktopApiSource.includes("invoke('get_desktop_update_context')"));
   assert.equal(apiSource.includes('get_desktop_update_context'), false);
   assert(appSource.includes('useVersionUpdate({'));
-  assert(guideSource.includes('versionUpdateState'));
-  assert(guideSource.includes('getUpdatePageViewModel'));
+  assert(updatePageSource.includes('versionUpdateState'));
+  assert(updatePageSource.includes('getUpdatePageViewModel'));
   assert(presentationSource.includes('downloadStatusKey'));
   assert(presentationSource.includes('installStatusKey'));
-  assert(guideSource.includes('manualFallbackAvailable'));
+  assert(updatePageSource.includes('manualFallbackAvailable'));
 
   console.log('All desktop update integration assertions passed.');
 }

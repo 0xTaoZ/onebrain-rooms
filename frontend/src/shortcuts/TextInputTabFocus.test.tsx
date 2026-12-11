@@ -5,13 +5,13 @@ import { preventTabFocusChange } from './textInputFocus';
 const readSource = (path: string) =>
   readFileSync(new URL(path, import.meta.url), 'utf8');
 
-const chat = readSource('../components/FreeChatWorkspace.tsx');
+const chat = readSource('../components/chat/ChatComposer.tsx');
 const sourceControl = readSource(
   '../components/source-control/SessionSourceControlPanel.tsx',
 );
 const issueDetail = readSource('../pages/IssueDetailPage.tsx');
 
-assert.match(chat, /ref=\{inputRef\}[\s\S]{0,80}tabIndex=\{-1\}/);
+assert.match(chat, /ref=\{textareaRef\}[\s\S]{0,80}tabIndex=\{-1\}/);
 assert.match(
   sourceControl,
   /ref=\{commitMessageRef\}[\s\S]{0,80}tabIndex=\{-1\}/,
@@ -49,7 +49,7 @@ assert.equal(
   }),
   false,
 );
-assert.ok(chat.includes('if (preventTabFocusChange(e)) return'));
+assert.ok(chat.includes('if (preventTabFocusChange(event)) return'));
 assert.ok(sourceControl.includes('onKeyDown={preventTabFocusChange}'));
 assert.equal(
   issueDetail.match(/onKeyDown=\{preventTabFocusChange\}/g)?.length,
