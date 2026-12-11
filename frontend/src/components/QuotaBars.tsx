@@ -5,9 +5,10 @@ import type { RuntimeQuota } from '../../../shared/types';
 let cache: { at: number; data: RuntimeQuota[] } | null = null;
 const listeners = new Set<(data: RuntimeQuota[]) => void>();
 
+/** Re-read every quota now, including sources that otherwise wait for a run. */
 export function refreshRuntimeQuota(): void {
   cache = null;
-  void quotaApi.list()
+  void quotaApi.list(true)
     .then(result => {
       cache = { at: Date.now(), data: result };
       for (const listener of listeners) listener(result);

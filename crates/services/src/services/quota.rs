@@ -478,26 +478,35 @@ fn newer_window(
     }
 }
 
+/// Fold a new event into the stored limits. Returns `None` when nothing the
+/// user can see changes, so repeated identical events never rewrite the file.
+/// The rejection flag only follows an event whose windows are current.
 fn merge_claude_rate_limits(
     old: &ClaudeRateLimits,
     new: ClaudeRateLimits,
 ) -> Option<ClaudeRateLimits> {
     let (five_hour, five_changed) = newer_window(old.five_hour, new.five_hour);
     let (seven_day, seven_changed) = newer_window(old.seven_day, new.seven_day);
-    let accepted = five_changed
-        || seven_changed
-        || (new.five_hour.is_some() && five_hour == new.five_hour)
-        || (new.seven_day.is_some() && seven_day == new.seven_day);
-    if !accepted {
+    let windows_changed = five_changed || seven_changed;
+    let is_current = |stored: Option<ObservedWindow>, seen: Option<ObservedWindow>| {
+        seen.is_none() || stored == seen
+    };
+    let event_is_current =
+        is_current(five_hour, new.five_hour) && is_current(seven_day, new.seven_day);
+    let limit_changed = event_is_current && new.limit_reached != old.limit_reached;
+    if !windows_changed && !limit_changed {
         return None;
     }
-    let merged = ClaudeRateLimits {
+    Some(ClaudeRateLimits {
         five_hour,
         seven_day,
-        limit_reached: new.limit_reached,
+        limit_reached: if event_is_current {
+            new.limit_reached
+        } else {
+            old.limit_reached
+        },
         observed_at: new.observed_at,
-    };
-    (merged != *old).then_some(merged)
+    })
 }
 
 fn load_claude_rate_limits(path: &Path) -> ClaudeRateLimits {
@@ -594,12 +603,23 @@ struct AgyQuotaGroup {
 }
 
 /// Last `agy usage` result. It is fetched once, then again only after an
-/// Antigravity run finishes, so idle polling never starts `agy`.
+/// Antigravity run finishes or the user asks for a refresh, so idle polling
+/// never starts `agy`.
 #[derive(Default)]
 struct AgyUsageCache {
     groups: Option<Vec<AgyQuotaGroup>>,
-    fetched: bool,
+    /// When `groups` was read from `agy`.
+    fetched_at: Option<DateTime<Utc>>,
+    attempted: bool,
     stale: bool,
+    /// A fetch is running; others keep serving the cached numbers.
+    in_flight: bool,
+}
+
+#[derive(Debug, Clone)]
+struct AgyUsageSnapshot {
+    groups: Vec<AgyQuotaGroup>,
+    fetched_at: DateTime<Utc>,
 }
 
 static AGY_USAGE: LazyLock<Mutex<AgyUsageCache>> =
@@ -681,39 +701,67 @@ fn run_agy_usage() -> Option<Vec<AgyQuotaGroup>> {
         .stderr(std::process::Stdio::null())
         .spawn()
         .ok()?;
+    // Drain stdout while waiting, so a large output cannot fill the pipe and
+    // stall the child until the timeout.
+    let mut stdout = child.stdout.take()?;
+    let reader = std::thread::spawn(move || {
+        let mut text = String::new();
+        stdout.read_to_string(&mut text).ok().map(|_| text)
+    });
     let started = Instant::now();
-    loop {
+    let succeeded = loop {
         match child.try_wait() {
-            Ok(Some(status)) if status.success() => break,
-            Ok(Some(_)) | Err(_) => return None,
+            Ok(Some(status)) => break status.success(),
+            Err(_) => break false,
             Ok(None) if started.elapsed() >= AGY_USAGE_TIMEOUT => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return None;
+                break false;
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(100)),
         }
+    };
+    let text = reader.join().ok().flatten()?;
+    if !succeeded {
+        return None;
     }
-    let mut text = String::new();
-    child.stdout.take()?.read_to_string(&mut text).ok()?;
     parse_agy_usage(&text)
 }
 
-/// Antigravity quota groups: cached, refreshed only after an Antigravity run.
-/// A failed refresh keeps the previous numbers.
-fn agy_quota_groups() -> Option<Vec<AgyQuotaGroup>> {
-    let mut guard = AGY_USAGE
+fn agy_usage_cache() -> std::sync::MutexGuard<'static, AgyUsageCache> {
+    AGY_USAGE
         .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if guard.fetched && !guard.stale {
-        return guard.groups.clone();
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Antigravity quota groups: cached, refreshed only when marked stale. `agy`
+/// runs without holding the cache lock, and a failed refresh keeps the
+/// previous numbers.
+fn agy_quota_groups() -> Option<AgyUsageSnapshot> {
+    let should_fetch = {
+        let mut cache = agy_usage_cache();
+        let due = (!cache.attempted || cache.stale) && !cache.in_flight;
+        if due {
+            cache.in_flight = true;
+            cache.stale = false;
+        }
+        due
+    };
+    if should_fetch {
+        let groups = run_agy_usage();
+        let mut cache = agy_usage_cache();
+        if let Some(groups) = groups {
+            cache.groups = Some(groups);
+            cache.fetched_at = Some(Utc::now());
+        }
+        cache.attempted = true;
+        cache.in_flight = false;
     }
-    if let Some(groups) = run_agy_usage() {
-        guard.groups = Some(groups);
-    }
-    guard.fetched = true;
-    guard.stale = false;
-    guard.groups.clone()
+    let cache = agy_usage_cache();
+    Some(AgyUsageSnapshot {
+        groups: cache.groups.clone()?,
+        fetched_at: cache.fetched_at?,
+    })
 }
 
 /// The quota group an Antigravity model draws from: Claude and GPT models
@@ -737,21 +785,34 @@ fn agy_group_for_model<'a>(
     groups.iter().find(matches).or_else(|| groups.first())
 }
 
+/// A window counts as exhausted only until it resets.
+fn window_exhausted(window: Option<&QuotaWindow>, now_unix: i64) -> bool {
+    window.is_some_and(|window| {
+        window.used_percent >= 100.0 && window.resets_at.is_none_or(|at| at > now_unix)
+    })
+}
+
+/// One runner-level entry for the default (Gemini) group, plus one per model
+/// whose group differs from it; models in the default group fall back to the
+/// runner-level entry, so the overview shows no duplicate cards.
 fn agy_quotas_from(
     groups: &[AgyQuotaGroup],
     models: &[String],
+    fetched_at: DateTime<Utc>,
     now_unix: i64,
 ) -> Vec<RuntimeQuota> {
-    let quota = |model: Option<&str>| {
-        let group = agy_group_for_model(groups, model)?;
+    let default_group = agy_group_for_model(groups, None);
+    let quota = |model: Option<&str>, group: &AgyQuotaGroup| {
+        let limit_reached = window_exhausted(group.five_hour.as_ref(), now_unix)
+            || window_exhausted(group.weekly.as_ref(), now_unix);
         let severity_percent = compute_severity(
             group.five_hour.as_ref(),
             group.weekly.as_ref(),
-            false,
+            limit_reached,
             None,
             now_unix,
         );
-        Some(RuntimeQuota {
+        RuntimeQuota {
             scope_key: scope_key("ANTIGRAVITY", model),
             runner: "ANTIGRAVITY".to_string(),
             model_name: model.map(str::to_string),
@@ -759,23 +820,41 @@ fn agy_quotas_from(
             plan: Some(group.name.clone()),
             primary: group.five_hour.clone(),
             secondary: group.weekly.clone(),
-            limit_reached: false,
+            limit_reached,
             learned_samples: 0,
             cooldown_until: None,
             last_hit_kind: None,
             severity_percent,
-            observed_at: Some(Utc::now().to_rfc3339()),
-        })
+            observed_at: Some(fetched_at.to_rfc3339()),
+        }
     };
-    std::iter::once(None)
-        .chain(models.iter().map(|model| Some(model.as_str())))
-        .filter_map(quota)
-        .collect()
+    let mut quotas: Vec<RuntimeQuota> = default_group
+        .map(|group| quota(None, group))
+        .into_iter()
+        .collect();
+    for model in models {
+        if let Some(group) = agy_group_for_model(groups, Some(model))
+            && default_group != Some(group)
+            && !quotas
+                .iter()
+                .any(|q| q.model_name.as_deref() == Some(model.as_str()))
+        {
+            quotas.push(quota(Some(model), group));
+        }
+    }
+    quotas
 }
 
 pub fn agy_quotas(models: &[String]) -> Vec<RuntimeQuota> {
     agy_quota_groups()
-        .map(|groups| agy_quotas_from(&groups, models, Utc::now().timestamp()))
+        .map(|snapshot| {
+            agy_quotas_from(
+                &snapshot.groups,
+                models,
+                snapshot.fetched_at,
+                Utc::now().timestamp(),
+            )
+        })
         .unwrap_or_default()
 }
 
@@ -880,6 +959,49 @@ mod tests {
         // A new window after reset starts low but wins.
         let merged = merge_claude_rate_limits(&current, limits(window(2.0, 500), None)).unwrap();
         assert_eq!(merged.five_hour.unwrap().used_percent, 2.0);
+
+        // The same numbers again change nothing, so the file is not rewritten.
+        assert!(
+            merge_claude_rate_limits(&current, limits(window(40.0, 200), window(30.0, 900)))
+                .is_none()
+        );
+
+        // A current rejection is recorded even with unchanged numbers...
+        let mut rejected = limits(window(40.0, 200), None);
+        rejected.limit_reached = true;
+        let merged = merge_claude_rate_limits(&current, rejected).unwrap();
+        assert!(merged.limit_reached);
+        // ...but a replayed older rejection never sets or clears the flag.
+        let mut old_rejection = limits(window(10.0, 200), None);
+        old_rejection.limit_reached = true;
+        assert!(merge_claude_rate_limits(&current, old_rejection).is_none());
+        let mut blocked = current.clone();
+        blocked.limit_reached = true;
+        assert!(merge_claude_rate_limits(&blocked, limits(window(10.0, 200), None)).is_none());
+    }
+
+    #[test]
+    fn agy_usage_reader_handles_large_output_without_stalling() {
+        // `sh -c` stands in for agy: it prints far more than a pipe buffer holds.
+        let mut child = std::process::Command::new("sh")
+            .args(["-c", "head -c 300000 /dev/zero | tr '\\\\0' 'x'"])
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stdout = child.stdout.take().unwrap();
+        let reader = std::thread::spawn(move || {
+            let mut text = String::new();
+            stdout.read_to_string(&mut text).map(|_| text.len())
+        });
+        let started = Instant::now();
+        while child.try_wait().unwrap().is_none() {
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "child stalled on a full pipe"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(reader.join().unwrap().unwrap(), 300_000);
     }
 
     #[test]
@@ -898,15 +1020,37 @@ mod tests {
         assert!((gemini.weekly.as_ref().unwrap().used_percent - 45.0).abs() < 1e-6);
         assert_eq!(groups[1].weekly.as_ref().unwrap().resets_at, None);
 
-        let models = vec!["gemini-4-neon".to_string(), "claude-opus-5-5".to_string()];
-        let quotas = agy_quotas_from(&groups, &models, 1_796_970_000);
-        assert_eq!(quotas.len(), 3);
+        let fetched_at = DateTime::parse_from_rfc3339("2026-12-11T07:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let models = vec![
+            "gemini-4-neon".to_string(),
+            "claude-opus-5-5".to_string(),
+            "claude-opus-5-5".to_string(),
+        ];
+        let quotas = agy_quotas_from(&groups, &models, fetched_at, 1_796_970_000);
+        // Gemini models use the runner-level card; no duplicates.
+        assert_eq!(quotas.len(), 2);
         assert_eq!(quotas[0].scope_key, "ANTIGRAVITY");
+        assert_eq!(quotas[0].model_name, None);
         assert_eq!(quotas[0].plan.as_deref(), Some("Gemini Models"));
-        assert_eq!(quotas[1].model_name.as_deref(), Some("gemini-4-neon"));
-        assert_eq!(quotas[1].plan.as_deref(), Some("Gemini Models"));
-        assert_eq!(quotas[2].plan.as_deref(), Some("Claude and GPT models"));
-        assert_eq!(quotas[2].primary.as_ref().unwrap().used_percent, 0.0);
+        assert_eq!(
+            quotas[0].observed_at.as_deref(),
+            Some("2026-12-11T07:00:00+00:00")
+        );
+        assert!(!quotas[0].limit_reached);
+        assert_eq!(quotas[1].model_name.as_deref(), Some("claude-opus-5-5"));
+        assert_eq!(quotas[1].plan.as_deref(), Some("Claude and GPT models"));
+        assert_eq!(quotas[1].primary.as_ref().unwrap().used_percent, 0.0);
+
+        // An exhausted window marks the limit as reached until it resets.
+        let mut exhausted = groups.clone();
+        exhausted[0].five_hour.as_mut().unwrap().used_percent = 100.0;
+        exhausted[0].five_hour.as_mut().unwrap().resets_at = Some(1_796_980_000);
+        let quotas = agy_quotas_from(&exhausted, &[], fetched_at, 1_796_970_000);
+        assert!(quotas[0].limit_reached);
+        let quotas = agy_quotas_from(&exhausted, &[], fetched_at, 1_796_990_000);
+        assert!(!quotas[0].limit_reached);
 
         assert!(parse_agy_usage(r#"{"status":"ERROR"}"#).is_none());
         assert!(parse_agy_usage("not json").is_none());
