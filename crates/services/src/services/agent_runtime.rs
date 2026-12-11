@@ -355,6 +355,46 @@ pub async fn reconcile_runtime_model_discovery(
     Ok(())
 }
 
+const SINGLE_RUNNER_DISCOVERY_COOLDOWN_SECS: i64 = 60;
+
+/// Discovers models for a single runner when its cached discovery list is empty
+/// and it has not been checked recently, persisting the result to the runtime
+/// store so subsequent `catalog_for` calls return immediately.
+pub async fn discover_models_for_runner_if_empty(
+    runner: BaseCodingAgent,
+    current_dir: &Path,
+) -> Vec<String> {
+    let _guard = RUNTIME_REFRESH_LOCK.lock().await;
+    let path = store_path();
+    let Ok(store) = read_store(&path) else {
+        return Vec::new();
+    };
+    let profiles = ExecutorConfigs::get_cached();
+    let Some(executor_config) = profiles.executors.get(&runner) else {
+        return Vec::new();
+    };
+    let existing = models_for_runner(runner, executor_config, &store);
+    if !existing.is_empty() {
+        return existing;
+    }
+    if let Some(discovery) = store.discoveries.get(&runner)
+        && Utc::now()
+            .signed_duration_since(discovery.last_checked_at)
+            .num_seconds()
+            < SINGLE_RUNNER_DISCOVERY_COOLDOWN_SECS
+    {
+        return Vec::new();
+    }
+
+    let outcome = discover_runner_runtime(runner, executor_config, &store, current_dir).await;
+    match update_store(&path, |latest| {
+        Ok(apply_discovery_outcomes(latest, vec![outcome]))
+    }) {
+        Ok((updated_store, _)) => models_for_runner(runner, executor_config, &updated_store),
+        Err(_) => Vec::new(),
+    }
+}
+
 pub async fn refresh_runtime_discovery(
     current_dir: &Path,
 ) -> Result<AgentRuntimeRefreshResponse, AgentRuntimeError> {

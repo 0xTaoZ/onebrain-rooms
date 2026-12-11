@@ -881,6 +881,10 @@ export type ModelPreset = { model: string, effort: string | null, };
 
 export type ModelCatalog = { runner: string, models: Array<ModelChoice>,
 /**
+ * Runner-level thinking-effort options, even when no model list was discovered yet.
+ */
+supported_efforts: Array<string>,
+/**
  * Where the list was read from, so the UI can say so.
  */
 source: string,

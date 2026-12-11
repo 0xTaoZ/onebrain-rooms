@@ -5,6 +5,8 @@
 //! runner before it is stored, so a value the CLI would ignore is rejected with
 //! a message instead of being dropped silently at run time.
 
+use std::path::PathBuf;
+
 use db::models::{chat_agent::ChatAgent, member_execution_config::MemberExecutionConfig};
 use executors::{
     executors::BaseCodingAgent,
@@ -14,7 +16,10 @@ use executors::{
     },
 };
 
-use super::{agent_runtime::list_runtime_statuses, member_execution::parse_runner_type};
+use super::{
+    agent_runtime::{discover_models_for_runner_if_empty, list_runtime_statuses},
+    member_execution::parse_runner_type,
+};
 
 /// Wire name of a runner, e.g. `CLAUDE_CODE`.
 pub fn runner_key(runner: BaseCodingAgent) -> String {
@@ -33,7 +38,7 @@ pub async fn catalog_for(runner: BaseCodingAgent) -> ModelCatalog {
         .await
         .ok()
         .flatten();
-    let discovered = list_runtime_statuses()
+    let mut discovered = list_runtime_statuses()
         .await
         .ok()
         .and_then(|response| {
@@ -44,6 +49,11 @@ pub async fn catalog_for(runner: BaseCodingAgent) -> ModelCatalog {
                 .map(|status| status.discovered_models)
         })
         .unwrap_or_default();
+
+    if local.is_none() && discovered.is_empty() {
+        let current_dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        discovered = discover_models_for_runner_if_empty(runner, &current_dir).await;
+    }
 
     if let Some(mut catalog) = local {
         let efforts: Vec<String> = supported_efforts_for(&key)

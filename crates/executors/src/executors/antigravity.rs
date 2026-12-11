@@ -249,7 +249,14 @@ pub fn parse_agy_models_output(raw: &str) -> Vec<String> {
 
     let mut models = Vec::new();
     for line in trimmed.lines() {
-        let clean = line.trim().trim_start_matches(['-', '*', '•', ' ']).trim();
+        let Some(latest_frame) = line.rsplit('\r').find(|segment| !segment.trim().is_empty())
+        else {
+            continue;
+        };
+        let clean = latest_frame
+            .trim()
+            .trim_start_matches(['-', '*', '•', ' '])
+            .trim();
         if clean.is_empty()
             || clean.starts_with("Error:")
             || clean.starts_with("Usage:")
@@ -554,6 +561,18 @@ mod tests {
             r#"{"models":[{"id":"gemini-3-pro"},{"id":"claude-sonnet-4-6"}]}"#,
         );
         assert_eq!(json_models, vec!["gemini-3-pro", "claude-sonnet-4-6"]);
+
+        let spinner_models = parse_agy_models_output(
+            "\r⠋ Fetching available models...\r⠙ Fetching available models...\rgemini-4-neon-high             Gemini 4 Neon (High)\ngemini-4-neon-medium           Gemini 4 Neon (Medium)\nclaude-opus-5-5-high           Claude Opus 5.5 (High)\n",
+        );
+        assert_eq!(
+            spinner_models,
+            vec![
+                "gemini-4-neon-high",
+                "gemini-4-neon-medium",
+                "claude-opus-5-5-high"
+            ]
+        );
     }
 
     #[test]

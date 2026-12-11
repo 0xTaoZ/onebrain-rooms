@@ -119,11 +119,13 @@ export function AgentProfileSheet({ memberId, onClose }: { memberId: string; onC
   const catalog = catalogsByRunner[primaryRunner] ?? null;
   const models = catalog?.models ?? [];
   const selected = models.find(item => item.id === model);
-  // With "CLI default" selected, offer every level any listed model accepts.
+  // With "CLI default" selected, offer every level any listed model accepts,
+  // falling back to runner-level supported_efforts when no models were discovered yet.
   const efforts = useMemo(() => {
     if (selected) return selected.efforts;
-    return [...new Set(models.flatMap(item => item.efforts))];
-  }, [models, selected]);
+    const fromModels = [...new Set(models.flatMap(item => item.efforts))];
+    return fromModels.length > 0 ? fromModels : (catalog?.supported_efforts ?? []);
+  }, [catalog, models, selected]);
   const effortLabel = (value: string) => {
     const label = EFFORT_LABELS[value];
     const zhLabel = locale === 'zh-TW' ? (label?.zhTW ?? label?.zh) : label?.zh;
@@ -352,9 +354,12 @@ export function AgentProfileSheet({ memberId, onClose }: { memberId: string; onC
               const stepCatalog = catalogsByRunner[step.runner_type];
               const stepModels = stepCatalog?.models ?? [];
               const stepSelectedModel = stepModels.find(m => m.id === (step.model_name ?? ''));
+              const stepEffortsFromModels = [...new Set(stepModels.flatMap(m => m.efforts))];
               const stepEfforts = stepSelectedModel
                 ? stepSelectedModel.efforts
-                : [...new Set(stepModels.flatMap(m => m.efforts))];
+                : (stepEffortsFromModels.length > 0
+                  ? stepEffortsFromModels
+                  : (stepCatalog?.supported_efforts ?? []));
               return (
                 <div key={`${step.runner_type}-${index}`} className="ui-failover-row">
                   <select
