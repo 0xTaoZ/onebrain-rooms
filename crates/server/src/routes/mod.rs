@@ -25,6 +25,7 @@ pub mod project_source_control;
 pub mod projects;
 pub mod scratch;
 pub mod tags;
+mod untrusted_file;
 pub mod version;
 pub mod workflow;
 
