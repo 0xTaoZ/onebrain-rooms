@@ -567,7 +567,8 @@ check(
 check(
   "composer mention picker opens on @ and captures keyboard selection",
   composerSource.includes("activeMemberPickerIndex") &&
-    composerSource.includes("nextValue[cursor - 1] === '@'") &&
+    composerSource.includes("const query = mentionQueryAt(nextValue, cursor)") &&
+    composerSource.includes("filterMentionMembers(members, query).length > 0") &&
     composerSource.includes("setIsMemberPickerOpen(true)") &&
     composerSource.includes("event.key === 'ArrowDown'") &&
     composerSource.includes("event.key === 'ArrowUp'") &&
