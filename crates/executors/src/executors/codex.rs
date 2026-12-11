@@ -482,7 +482,7 @@ impl StandardCodingAgentExecutor for Codex {
 }
 
 impl Codex {
-    const BASE_COMMAND: &'static str = "npx -y @openai/codex@0.153.4";
+    const BASE_COMMAND: &'static str = "npx -y @openai/codex@0.177.0";
 
     pub fn base_command() -> String {
         crate::command::pinned_or_local_command(Self::BASE_COMMAND, "codex")
@@ -1008,8 +1008,8 @@ mod tests {
     }
 
     #[test]
-    fn base_command_uses_codex_0_153_4() {
-        assert_eq!(Codex::BASE_COMMAND, "npx -y @openai/codex@0.153.4");
+    fn base_command_uses_codex_0_177_0() {
+        assert_eq!(Codex::BASE_COMMAND, "npx -y @openai/codex@0.177.0");
     }
 
     #[test]
