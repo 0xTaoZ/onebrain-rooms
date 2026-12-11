@@ -23,6 +23,7 @@
   "agentActivity.group.activity.one": "執行了操作",
   "agentActivity.group.activity.many": "執行了 {count} 條操作",
   "agentActivity.group.failures": "{count} 條失敗",
+  "agentActivity.thinking.summary": "思考過程",
   "agentActivity.loading": "正在載入思考過程...",
   "agentActivity.running": "正在執行",
   "agentActivity.runLabel": "第 {count} 次執行",

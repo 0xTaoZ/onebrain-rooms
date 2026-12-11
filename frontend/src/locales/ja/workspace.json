@@ -23,6 +23,7 @@
   "agentActivity.group.activity.one": "操作を実行",
   "agentActivity.group.activity.many": "{count} 件の操作を実行",
   "agentActivity.group.failures": "{count} 件失敗",
+  "agentActivity.thinking.summary": "思考プロセス",
   "agentActivity.loading": "思考プロセスを読み込み中...",
   "agentActivity.running": "エージェントがタスクを実行中です",
   "agentActivity.runLabel": "{count} 回目の実行",

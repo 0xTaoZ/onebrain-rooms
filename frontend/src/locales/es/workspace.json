@@ -23,6 +23,7 @@
   "agentActivity.group.activity.one": "Acción realizada",
   "agentActivity.group.activity.many": "{count} acciones realizadas",
   "agentActivity.group.failures": "{count} fallidas",
+  "agentActivity.thinking.summary": "Proceso de pensamiento",
   "agentActivity.loading": "Cargando proceso de pensamiento...",
   "agentActivity.running": "El agente está trabajando en la tarea",
   "agentActivity.runLabel": "Ejecución {count}",
