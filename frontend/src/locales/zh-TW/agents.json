@@ -219,5 +219,12 @@
   "agents.table.actions": "操作",
   "agents.table.agent": "Agent",
   "agents.table.models": "模型",
-  "agents.table.status": "狀態"
+  "agents.table.status": "狀態",
+  "agents.launchSource.label": "啟動來源",
+  "agents.launchSource.auto": "自動（較新者）",
+  "agents.launchSource.local": "本機 CLI",
+  "agents.launchSource.pinned": "固定版本",
+  "agents.launchSource.autoHint": "本機安裝的 CLI 版本不低於 App 固定的版本時使用本機版，否則使用固定版本。",
+  "agents.launchSource.localHint": "一律使用本機安裝的 CLI。",
+  "agents.launchSource.pinnedHint": "一律使用 App 測試過的固定版本。新版 CLI 出問題時可切換到這裡。"
 }

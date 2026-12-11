@@ -219,5 +219,12 @@
   "agents.table.actions": "작업",
   "agents.table.agent": "에이전트",
   "agents.table.models": "모델",
-  "agents.table.status": "상태"
+  "agents.table.status": "상태",
+  "agents.launchSource.label": "실행 소스",
+  "agents.launchSource.auto": "자동(최신)",
+  "agents.launchSource.local": "로컬 CLI",
+  "agents.launchSource.pinned": "고정 버전",
+  "agents.launchSource.autoHint": "설치된 CLI가 앱의 고정 버전 이상이면 그것을 사용하고, 아니면 고정 버전을 사용합니다.",
+  "agents.launchSource.localHint": "항상 설치된 CLI를 사용합니다.",
+  "agents.launchSource.pinnedHint": "항상 앱에서 검증된 고정 버전을 사용합니다. 새 CLI에 문제가 있을 때 선택하세요."
 }

@@ -485,7 +485,7 @@ impl Codex {
     const BASE_COMMAND: &'static str = "npx -y @openai/codex@0.177.0";
 
     pub fn base_command() -> String {
-        crate::command::pinned_or_local_command(Self::BASE_COMMAND, "codex")
+        crate::command::pinned_or_local_command("CODEX", Self::BASE_COMMAND, "codex")
     }
 
     fn build_command_builder(&self) -> Result<CommandBuilder, CommandBuildError> {

@@ -219,5 +219,12 @@
   "agents.table.actions": "操作",
   "agents.table.agent": "エージェント",
   "agents.table.models": "モデル",
-  "agents.table.status": "状態"
+  "agents.table.status": "状態",
+  "agents.launchSource.label": "起動元",
+  "agents.launchSource.auto": "自動（新しい方）",
+  "agents.launchSource.local": "ローカル CLI",
+  "agents.launchSource.pinned": "固定バージョン",
+  "agents.launchSource.autoHint": "インストール済み CLI がアプリの固定バージョン以上ならそれを使い、そうでなければ固定バージョンを使います。",
+  "agents.launchSource.localHint": "常にインストール済みの CLI を使います。",
+  "agents.launchSource.pinnedHint": "常にアプリで検証済みの固定バージョンを使います。新しい CLI で問題が起きたときに選んでください。"
 }

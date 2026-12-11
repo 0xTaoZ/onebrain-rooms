@@ -11,7 +11,10 @@ use std::{
 use chrono::{DateTime, Utc};
 use dashmap::DashMap;
 use executors::{
-    command::{CmdOverrides, CommandBuilder, command_is_available, redacted_command},
+    command::{
+        CmdOverrides, CommandBuilder, LaunchSource, command_is_available, redacted_command,
+        set_launch_source,
+    },
     env::ExecutionEnv,
     executors::{
         AcpModelFallback, AcpProbeAuthState, AvailabilityInfo, BaseCodingAgent, CodingAgent,
@@ -111,10 +114,33 @@ pub enum AgentRuntimeError {
 #[serde(rename_all = "snake_case")]
 #[ts(export)]
 pub enum AgentRunMode {
+    /// Use the local CLI once it is at least as new as the pinned package.
     #[default]
     Auto,
+    /// Always use the local CLI.
     Local,
+    /// Always use the pinned package the app was tested with.
+    Pinned,
     Disabled,
+}
+
+impl AgentRunMode {
+    fn launch_source(&self) -> LaunchSource {
+        match self {
+            AgentRunMode::Local => LaunchSource::Local,
+            AgentRunMode::Pinned => LaunchSource::Pinned,
+            AgentRunMode::Auto | AgentRunMode::Disabled => LaunchSource::Auto,
+        }
+    }
+}
+
+/// Make the runner's launch source follow its stored run mode, so every
+/// command built for it (runs, version checks, diagnostics) picks the same CLI.
+fn sync_launch_source(runner: BaseCodingAgent, config: Option<&AgentRuntimeConfig>) {
+    let source = config
+        .map(|config| config.run_mode.launch_source())
+        .unwrap_or_default();
+    set_launch_source(&runner.to_string(), source);
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, TS)]
@@ -913,6 +939,7 @@ fn apply_config_to_executor_and_env(
     env: &mut ExecutionEnv,
     store: &AgentRuntimeStore,
 ) -> Result<(), AgentRuntimeError> {
+    sync_launch_source(runner, store.configs.get(&runner));
     if let Some(config) = store.configs.get(&runner) {
         merge_agent_env_without_overwriting_session(env, &config.env_json);
         apply_executor_options(runner, executor, &config.executor_options)?;

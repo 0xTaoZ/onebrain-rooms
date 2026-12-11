@@ -1,4 +1,9 @@
-use std::{collections::HashMap, path::PathBuf};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::{LazyLock, Mutex, RwLock},
+    time::{Duration, SystemTime},
+};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -291,59 +296,227 @@ pub fn command_is_available(base_command: &str, overrides: &CmdOverrides) -> boo
         .is_some()
 }
 
-/// Base command for an agent shipped as a pinned npm package.
-///
-/// The pinned package runs through `npx` when Node is installed, so the
-/// protocol version stays the one this app was tested with. Without Node the
-/// user's own CLI is used if it is on PATH: native installers, such as Claude
-/// Code's default one, do not install Node, and `npx` would never start.
-pub fn pinned_or_local_command(pinned_npx: &str, local_program: &str) -> String {
-    let npx_found = resolve_executable_path_blocking("npx").is_some();
-    let local_found = !npx_found && resolve_executable_path_blocking(local_program).is_some();
-    choose_pinned_or_local(npx_found, local_found, pinned_npx, local_program)
+/// Where a runner with a pinned npm package is launched from.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum LaunchSource {
+    /// The user's own CLI when it is at least as new as the pinned package,
+    /// so upgrading the CLI takes effect without rebuilding the app.
+    #[default]
+    Auto,
+    /// Always the user's own CLI.
+    Local,
+    /// Always the pinned package (falls back to the local CLI only without Node).
+    Pinned,
 }
 
-fn choose_pinned_or_local(
+static LAUNCH_SOURCES: LazyLock<RwLock<HashMap<String, LaunchSource>>> =
+    LazyLock::new(|| RwLock::new(HashMap::new()));
+
+/// Record the launch source chosen for a runner (e.g. `CLAUDE_CODE`).
+pub fn set_launch_source(runner: &str, source: LaunchSource) {
+    LAUNCH_SOURCES
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(runner.to_string(), source);
+}
+
+pub fn launch_source(runner: &str) -> LaunchSource {
+    LAUNCH_SOURCES
+        .read()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(runner)
+        .copied()
+        .unwrap_or_default()
+}
+
+/// `major.minor.patch` from text such as `2.1.345 (Claude Code)`,
+/// `codex-cli 0.177.0` or `npx -y @openai/codex@0.177.0`.
+pub fn parse_cli_version(text: &str) -> Option<(u64, u64, u64)> {
+    text.split(|c: char| !(c.is_ascii_digit() || c == '.'))
+        .filter_map(|token| {
+            let mut parts = token.split('.');
+            let version = (
+                parts.next()?.parse().ok()?,
+                parts.next()?.parse().ok()?,
+                parts.next()?.parse().ok()?,
+            );
+            Some(version)
+        })
+        .next_back()
+}
+
+type CliVersion = (u64, u64, u64);
+type VersionCacheKey = (PathBuf, Option<SystemTime>);
+static LOCAL_VERSION_CACHE: LazyLock<Mutex<HashMap<VersionCacheKey, Option<CliVersion>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Version of a local CLI, cached per resolved file and modification time so
+/// a self-updating CLI (whose symlink moves to a new version) is re-checked.
+fn local_cli_version(path: &Path) -> Option<(u64, u64, u64)> {
+    let real = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let modified = std::fs::metadata(&real)
+        .and_then(|meta| meta.modified())
+        .ok();
+    let key = (real.clone(), modified);
+    if let Some(cached) = LOCAL_VERSION_CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(&key)
+    {
+        return *cached;
+    }
+    let version = run_version_command(&real);
+    LOCAL_VERSION_CACHE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(key, version);
+    version
+}
+
+fn run_version_command(path: &Path) -> Option<(u64, u64, u64)> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let path = path.to_path_buf();
+    std::thread::spawn(move || {
+        let output = std::process::Command::new(&path)
+            .arg("--version")
+            .stdin(std::process::Stdio::null())
+            .output();
+        let _ = sender.send(output);
+    });
+    let output = receiver.recv_timeout(Duration::from_secs(15)).ok()?.ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    parse_cli_version(&String::from_utf8_lossy(&output.stdout))
+}
+
+/// Base command for an agent shipped as a pinned npm package, honouring the
+/// launch source recorded for `runner`.
+///
+/// The pinned package runs through `npx` so the protocol version stays one
+/// this app was tested with. In `Auto` mode the user's own CLI is preferred
+/// once it is at least as new as the pinned package, so upgrades need no app
+/// release. Without Node the local CLI is used if it is on PATH: native
+/// installers, such as Claude Code's default one, do not install Node.
+pub fn pinned_or_local_command(runner: &str, pinned_npx: &str, local_program: &str) -> String {
+    let source = launch_source(runner);
+    let npx_found = resolve_executable_path_blocking("npx").is_some();
+    let local_path = resolve_executable_path_blocking(local_program);
+    let local_version = match (source, &local_path) {
+        (LaunchSource::Auto, Some(path)) => local_cli_version(path),
+        _ => None,
+    };
+    choose_launch_command(
+        source,
+        npx_found,
+        local_path.is_some(),
+        local_version,
+        pinned_npx,
+        local_program,
+    )
+}
+
+fn choose_launch_command(
+    source: LaunchSource,
     npx_found: bool,
     local_found: bool,
+    local_version: Option<(u64, u64, u64)>,
     pinned_npx: &str,
     local_program: &str,
 ) -> String {
-    if !npx_found && local_found {
-        local_program.to_string()
-    } else {
-        pinned_npx.to_string()
+    let local = local_program.to_string();
+    let pinned = pinned_npx.to_string();
+    match source {
+        LaunchSource::Local => local,
+        LaunchSource::Pinned if npx_found || !local_found => pinned,
+        LaunchSource::Pinned => local,
+        LaunchSource::Auto => {
+            let local_is_current = match (local_version, parse_cli_version(pinned_npx)) {
+                (Some(local), Some(pinned)) => local >= pinned,
+                _ => false,
+            };
+            if local_found && (local_is_current || !npx_found) {
+                local
+            } else {
+                pinned
+            }
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        CmdOverrides, CommandBuilder, apply_overrides, choose_pinned_or_local,
-        command_is_available, redacted_command,
+        CmdOverrides, CommandBuilder, LaunchSource, apply_overrides, choose_launch_command,
+        command_is_available, parse_cli_version, redacted_command,
     };
 
-    #[test]
-    fn pinned_package_is_used_when_node_is_installed() {
-        let pinned = "npx -y @anthropic-ai/claude-code@2.1.161";
-        assert_eq!(choose_pinned_or_local(true, true, pinned, "claude"), pinned);
-        assert_eq!(
-            choose_pinned_or_local(true, false, pinned, "claude"),
-            pinned
-        );
+    const PINNED: &str = "npx -y @anthropic-ai/claude-code@2.1.345";
+
+    fn choose(
+        source: LaunchSource,
+        npx: bool,
+        local: bool,
+        version: Option<(u64, u64, u64)>,
+    ) -> String {
+        choose_launch_command(source, npx, local, version, PINNED, "claude")
     }
 
     #[test]
-    fn local_cli_is_used_when_node_is_missing() {
-        let pinned = "npx -y @anthropic-ai/claude-code@2.1.161";
+    fn parses_versions_from_cli_output_and_pinned_packages() {
         assert_eq!(
-            choose_pinned_or_local(false, true, pinned, "claude"),
+            parse_cli_version("2.1.345 (Claude Code)"),
+            Some((2, 1, 345))
+        );
+        assert_eq!(parse_cli_version("codex-cli 0.177.0\n"), Some((0, 177, 0)));
+        assert_eq!(parse_cli_version(PINNED), Some((2, 1, 345)));
+        assert_eq!(
+            parse_cli_version("npx -y @openai/codex@0.177.0"),
+            Some((0, 177, 0))
+        );
+        assert_eq!(parse_cli_version("no version here"), None);
+    }
+
+    #[test]
+    fn auto_prefers_a_local_cli_at_least_as_new_as_the_pin() {
+        assert_eq!(
+            choose(LaunchSource::Auto, true, true, Some((2, 1, 345))),
             "claude"
         );
         assert_eq!(
-            choose_pinned_or_local(false, false, pinned, "claude"),
-            pinned
+            choose(LaunchSource::Auto, true, true, Some((2, 2, 0))),
+            "claude"
         );
+        assert_eq!(
+            choose(LaunchSource::Auto, true, true, Some((2, 1, 344))),
+            PINNED
+        );
+        // An unreadable version is treated as too old.
+        assert_eq!(choose(LaunchSource::Auto, true, true, None), PINNED);
+        assert_eq!(choose(LaunchSource::Auto, true, false, None), PINNED);
+    }
+
+    #[test]
+    fn auto_uses_the_local_cli_when_node_is_missing() {
+        assert_eq!(choose(LaunchSource::Auto, false, true, None), "claude");
+        assert_eq!(choose(LaunchSource::Auto, false, false, None), PINNED);
+    }
+
+    #[test]
+    fn local_always_uses_the_local_cli() {
+        assert_eq!(choose(LaunchSource::Local, true, true, None), "claude");
+        // Missing CLI surfaces as "executable not found" rather than silently using npx.
+        assert_eq!(choose(LaunchSource::Local, true, false, None), "claude");
+    }
+
+    #[test]
+    fn pinned_ignores_newer_local_cli() {
+        assert_eq!(
+            choose(LaunchSource::Pinned, true, true, Some((9, 0, 0))),
+            PINNED
+        );
+        assert_eq!(choose(LaunchSource::Pinned, false, true, None), "claude");
+        assert_eq!(choose(LaunchSource::Pinned, false, false, None), PINNED);
     }
 
     fn quoted_current_executable() -> String {

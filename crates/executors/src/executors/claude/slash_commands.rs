@@ -214,6 +214,10 @@ impl ClaudeCode {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .current_dir(current_dir)
+            .env(
+                "npm_config_allow_scripts",
+                super::CLAUDE_CODE_NPX_ALLOWED_SCRIPTS,
+            )
             .args(&args);
 
         ExecutionEnv::new(RepoContext::default(), false, String::new())

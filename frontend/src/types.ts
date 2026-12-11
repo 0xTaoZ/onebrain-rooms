@@ -1129,7 +1129,7 @@ export type AvailabilityInfo =
   | { type: 'INSTALLATION_FOUND' }
   | { type: 'NOT_FOUND' };
 
-export type AgentRunMode = 'auto' | 'local' | 'disabled';
+export type AgentRunMode = 'auto' | 'local' | 'pinned' | 'disabled';
 
 export type AgentRuntimeModelSource = 'runner' | 'profile_fallback' | 'none';
 

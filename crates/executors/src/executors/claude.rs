@@ -55,12 +55,13 @@ use crate::{
 
 const CLAUDE_CODE_ROUTER_BASE_COMMAND: &str = "npx -y @musistudio/claude-code-router@2.0.0 code";
 const CLAUDE_CODE_BASE_COMMAND: &str = "npx -y @anthropic-ai/claude-code@2.1.345";
+pub(crate) const CLAUDE_CODE_NPX_ALLOWED_SCRIPTS: &str = "@anthropic-ai/claude-code";
 
 pub fn base_command(claude_code_router: bool) -> String {
     if claude_code_router {
         CLAUDE_CODE_ROUTER_BASE_COMMAND.to_string()
     } else {
-        crate::command::pinned_or_local_command(CLAUDE_CODE_BASE_COMMAND, "claude")
+        crate::command::pinned_or_local_command("CLAUDE_CODE", CLAUDE_CODE_BASE_COMMAND, "claude")
     }
 }
 
@@ -480,6 +481,9 @@ impl ClaudeCode {
             .stderr(Stdio::piped())
             .current_dir(current_dir)
             .env("NPM_CONFIG_LOGLEVEL", "error")
+            // npm 12 blocks install scripts; Claude Code needs its postinstall to
+            // place the native binary when the pinned package is fetched by npx.
+            .env("npm_config_allow_scripts", CLAUDE_CODE_NPX_ALLOWED_SCRIPTS)
             .args(&args);
 
         env.clone()

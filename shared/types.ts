@@ -578,7 +578,7 @@ export type SkillCategory = { id: string, name: string, description: string | nu
 
 export type InstalledNativeSkill = { skill: ChatSkill, enabled: boolean, can_toggle: boolean, native_path: string, config_path: string | null, };
 
-export type AgentRunMode = "auto" | "local" | "disabled";
+export type AgentRunMode = "auto" | "local" | "pinned" | "disabled";
 
 export type AgentRuntimeConfig = { runner_type: BaseCodingAgent, run_mode: AgentRunMode, env_json: { [key in string]?: string }, executor_options: JsonValue, updated_at: string, };
 
