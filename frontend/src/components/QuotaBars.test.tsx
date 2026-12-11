@@ -75,4 +75,38 @@ const cooldownMarkup = renderToStaticMarkup(
 assert.match(cooldownMarkup, /冷却中 · 10m/);
 assert.match(cooldownMarkup, /解除/);
 
+const twExactMarkup = renderToStaticMarkup(
+  <QuotaBars quota={exactQuota} zh={true} locale="zh-TW" nowSeconds={now} />,
+);
+assert.match(twExactMarkup, /5 小時/);
+assert.match(twExactMarkup, /本週/);
+assert.match(twExactMarkup, /1 小時後重置/);
+assert.doesNotMatch(twExactMarkup, /小时|本周|后重置/);
+
+const twDaysMarkup = renderToStaticMarkup(
+  <QuotaBars
+    quota={{ ...exactQuota, secondary: { used_percent: 13, window_minutes: 10080, resets_at: now + 5 * 86400 } }}
+    zh={true}
+    locale="zh-TW"
+    nowSeconds={now}
+  />,
+);
+assert.match(twDaysMarkup, /5 天後重置/);
+
+const twLearnedMarkup = renderToStaticMarkup(
+  <QuotaBars quota={learnedQuota} zh={true} locale="zh-TW" nowSeconds={now} />,
+);
+assert.match(twLearnedMarkup, /自學習 · 已學 3 次/);
+
+const twCooldownMarkup = renderToStaticMarkup(
+  <QuotaBars quota={cooldownOnlyQuota} zh={true} locale="zh-TW" nowSeconds={now} />,
+);
+assert.match(twCooldownMarkup, /冷卻中 · 10m/);
+
+const zhExactMarkup = renderToStaticMarkup(
+  <QuotaBars quota={exactQuota} zh={true} locale="zh" nowSeconds={now} />,
+);
+assert.match(zhExactMarkup, /5 小时/);
+assert.match(zhExactMarkup, /本周/);
+
 console.log('QuotaBars rendering tests: PASS');

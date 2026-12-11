@@ -1,9 +1,10 @@
 //! Subscription quota and adaptive rate-limit tracking across all agent CLIs.
 //!
 //! Three-tier architecture:
-//! - L1 (Exact): zero-token local log parsing (Codex). Claude Code has no L1
-//!   source: reading its subscription OAuth token from a third-party app is not
-//!   permitted, so Claude relies on L2/L3 (check exact numbers with `/usage`).
+//! - L1 (Exact): zero-token local sources. Codex: its session logs. Claude
+//!   Code: the `rate_limit_event` lines it prints in stream-json mode while
+//!   OneBrain runs it (its subscription OAuth token is never read). Antigravity:
+//!   `agy usage --json`, which uses agy's own sign-in.
 //! - L2 (Universal cooldown): runtime limit classification & circuit-breaker
 //!   cooldowns persisted in SQLite (`runtime_quota_state`) for every runner.
 //! - L3 (Self-learning envelope): EWMA-calibrated implicit quota limits learned
@@ -14,10 +15,12 @@ use std::{
     fs::File,
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
+    sync::{LazyLock, Mutex},
+    time::{Duration, Instant},
 };
 
 use chrono::{DateTime, Utc};
-use db::models::runtime_quota_state::{RuntimeQuotaState, parse_rfc3339_utc};
+use db::models::runtime_quota_state::{RuntimeQuotaState, parse_rfc3339_utc, scope_key};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::SqlitePool;
@@ -376,22 +379,444 @@ pub fn merge_quotas(
     merged
 }
 
-/// Every runtime whose quota can be read locally (synchronous fallback).
-pub fn all_quotas() -> Vec<RuntimeQuota> {
-    codex_quota().into_iter().collect()
+const FIVE_HOUR_MINUTES: i64 = 300;
+const WEEK_MINUTES: i64 = 10_080;
+
+// ---------------------------------------------------------------------------
+// Claude Code: `rate_limit_event` from its own stream-json output
+// ---------------------------------------------------------------------------
+
+const CLAUDE_RATE_LIMITS_FILE: &str = "claude_rate_limits.json";
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+struct ObservedWindow {
+    used_percent: f64,
+    resets_at: Option<i64>,
 }
 
-/// Full three-tier quota snapshot across Codex (L1) and all learned/cooldown scopes (L2/L3).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+struct ClaudeRateLimits {
+    five_hour: Option<ObservedWindow>,
+    seven_day: Option<ObservedWindow>,
+    limit_reached: bool,
+    observed_at: Option<String>,
+}
+
+/// `None` until loaded from disk on first use.
+static CLAUDE_RATE_LIMITS: LazyLock<Mutex<Option<ClaudeRateLimits>>> =
+    LazyLock::new(|| Mutex::new(None));
+
+fn claude_rate_limits_path() -> PathBuf {
+    utils::assets::asset_dir().join(CLAUDE_RATE_LIMITS_FILE)
+}
+
+fn observed_window(value: &Value) -> Option<ObservedWindow> {
+    let utilization = value.get("utilization")?.as_f64()?;
+    Some(ObservedWindow {
+        used_percent: (utilization * 100.0).clamp(0.0, 100.0),
+        resets_at: value.get("resetsAt").and_then(Value::as_i64),
+    })
+}
+
+/// Parse one stream-json line printed by Claude Code, such as
+/// `{"type":"rate_limit_event","rate_limit_info":{"status":"allowed",
+/// "unifiedWindows":{"five_hour":{"utilization":0.06,"resetsAt":...}}}}`.
+fn parse_claude_rate_limit_line(line: &str, now: DateTime<Utc>) -> Option<ClaudeRateLimits> {
+    if !line.contains("rate_limit_event") {
+        return None;
+    }
+    let value: Value = serde_json::from_str(line).ok()?;
+    if value.get("type").and_then(Value::as_str) != Some("rate_limit_event") {
+        return None;
+    }
+    let info = value.get("rate_limit_info")?;
+    let windows = info.get("unifiedWindows");
+    let five_hour = windows
+        .and_then(|windows| windows.get("five_hour"))
+        .and_then(observed_window);
+    let seven_day = windows
+        .and_then(|windows| windows.get("seven_day"))
+        .and_then(observed_window);
+    if five_hour.is_none() && seven_day.is_none() {
+        return None;
+    }
+    let rejected = |value: Option<&Value>| {
+        value
+            .and_then(|value| value.get("status"))
+            .and_then(Value::as_str)
+            == Some("rejected")
+    };
+    let limit_reached = rejected(Some(info))
+        || rejected(windows.and_then(|windows| windows.get("five_hour")))
+        || rejected(windows.and_then(|windows| windows.get("seven_day")));
+    Some(ClaudeRateLimits {
+        five_hour,
+        seven_day,
+        limit_reached,
+        observed_at: Some(now.to_rfc3339()),
+    })
+}
+
+/// A newer window (later reset) or higher usage in the same window wins, so
+/// replaying an old run's output can never overwrite fresher numbers.
+fn newer_window(
+    old: Option<ObservedWindow>,
+    new: Option<ObservedWindow>,
+) -> (Option<ObservedWindow>, bool) {
+    match (old, new) {
+        (old, None) => (old, false),
+        (None, new) => (new, true),
+        (Some(old), Some(new)) => {
+            let newer = new.resets_at > old.resets_at
+                || (new.resets_at == old.resets_at && new.used_percent >= old.used_percent);
+            if newer {
+                (Some(new), new != old)
+            } else {
+                (Some(old), false)
+            }
+        }
+    }
+}
+
+fn merge_claude_rate_limits(
+    old: &ClaudeRateLimits,
+    new: ClaudeRateLimits,
+) -> Option<ClaudeRateLimits> {
+    let (five_hour, five_changed) = newer_window(old.five_hour, new.five_hour);
+    let (seven_day, seven_changed) = newer_window(old.seven_day, new.seven_day);
+    let accepted = five_changed
+        || seven_changed
+        || (new.five_hour.is_some() && five_hour == new.five_hour)
+        || (new.seven_day.is_some() && seven_day == new.seven_day);
+    if !accepted {
+        return None;
+    }
+    let merged = ClaudeRateLimits {
+        five_hour,
+        seven_day,
+        limit_reached: new.limit_reached,
+        observed_at: new.observed_at,
+    };
+    (merged != *old).then_some(merged)
+}
+
+fn load_claude_rate_limits(path: &Path) -> ClaudeRateLimits {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+/// Record Claude Code's rate limits from one line of agent stdout. Lines from
+/// other agents, and lines without rate limits, are ignored cheaply.
+pub fn observe_agent_stdout_line(line: &str) {
+    let Some(observed) = parse_claude_rate_limit_line(line, Utc::now()) else {
+        return;
+    };
+    let path = claude_rate_limits_path();
+    let mut guard = CLAUDE_RATE_LIMITS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let current = guard.get_or_insert_with(|| load_claude_rate_limits(&path));
+    if let Some(merged) = merge_claude_rate_limits(current, observed) {
+        *current = merged;
+        if let Ok(text) = serde_json::to_string(current)
+            && let Err(error) = std::fs::write(&path, text)
+        {
+            tracing::debug!(%error, "failed to persist Claude rate limits");
+        }
+    }
+}
+
+fn claude_quota_from(limits: &ClaudeRateLimits, now_unix: i64) -> Option<RuntimeQuota> {
+    let to_window = |window: Option<ObservedWindow>, minutes: i64| {
+        window.map(|window| QuotaWindow {
+            used_percent: window.used_percent,
+            window_minutes: minutes,
+            resets_at: window.resets_at,
+        })
+    };
+    let primary = to_window(limits.five_hour, FIVE_HOUR_MINUTES);
+    let secondary = to_window(limits.seven_day, WEEK_MINUTES);
+    if primary.is_none() && secondary.is_none() {
+        return None;
+    }
+    // A rejection only holds until the windows it came from reset.
+    let limit_reached = limits.limit_reached
+        && [primary.as_ref(), secondary.as_ref()]
+            .into_iter()
+            .flatten()
+            .any(|window| window.resets_at.is_none_or(|at| at > now_unix));
+    let severity_percent = compute_severity(
+        primary.as_ref(),
+        secondary.as_ref(),
+        limit_reached,
+        None,
+        now_unix,
+    );
+    Some(RuntimeQuota {
+        scope_key: "CLAUDE_CODE".to_string(),
+        runner: "CLAUDE_CODE".to_string(),
+        model_name: None,
+        source: QuotaSource::ExactLocal,
+        plan: None,
+        primary,
+        secondary,
+        limit_reached,
+        learned_samples: 0,
+        cooldown_until: None,
+        last_hit_kind: None,
+        severity_percent,
+        observed_at: limits.observed_at.clone(),
+    })
+}
+
+pub fn claude_quota() -> Option<RuntimeQuota> {
+    let path = claude_rate_limits_path();
+    let mut guard = CLAUDE_RATE_LIMITS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let limits = guard.get_or_insert_with(|| load_claude_rate_limits(&path));
+    claude_quota_from(limits, Utc::now().timestamp())
+}
+
+// ---------------------------------------------------------------------------
+// Antigravity: `agy usage --json`
+// ---------------------------------------------------------------------------
+
+const AGY_USAGE_TIMEOUT: Duration = Duration::from_secs(15);
+
+#[derive(Debug, Clone, PartialEq)]
+struct AgyQuotaGroup {
+    name: String,
+    five_hour: Option<QuotaWindow>,
+    weekly: Option<QuotaWindow>,
+}
+
+/// Last `agy usage` result. It is fetched once, then again only after an
+/// Antigravity run finishes, so idle polling never starts `agy`.
+#[derive(Default)]
+struct AgyUsageCache {
+    groups: Option<Vec<AgyQuotaGroup>>,
+    fetched: bool,
+    stale: bool,
+}
+
+static AGY_USAGE: LazyLock<Mutex<AgyUsageCache>> =
+    LazyLock::new(|| Mutex::new(AgyUsageCache::default()));
+
+/// Ask for fresh Antigravity numbers on the next quota read (after a run).
+pub fn mark_agy_usage_stale() {
+    AGY_USAGE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .stale = true;
+}
+
+/// Parse `agy usage --json`: `command.data.groups[].buckets[]` with `window`
+/// (`5h` or `weekly`), `remaining_fraction` and `reset_time`.
+fn parse_agy_usage(text: &str) -> Option<Vec<AgyQuotaGroup>> {
+    let value: Value = serde_json::from_str(text).ok()?;
+    let groups = value.pointer("/command/data/groups")?.as_array()?;
+    let parsed: Vec<AgyQuotaGroup> = groups
+        .iter()
+        .filter_map(|group| {
+            let name = group.get("name")?.as_str()?.to_string();
+            let mut five_hour = None;
+            let mut weekly = None;
+            for bucket in group.get("buckets")?.as_array()? {
+                let Some(remaining) = bucket.get("remaining_fraction").and_then(Value::as_f64)
+                else {
+                    continue;
+                };
+                let resets_at = bucket
+                    .get("reset_time")
+                    .and_then(Value::as_str)
+                    .filter(|text| !text.is_empty())
+                    .and_then(|text| DateTime::parse_from_rfc3339(text).ok())
+                    .map(|time| time.timestamp());
+                let used_percent = ((1.0 - remaining) * 100.0).clamp(0.0, 100.0);
+                match bucket.get("window").and_then(Value::as_str) {
+                    Some("5h") => {
+                        five_hour = Some(QuotaWindow {
+                            used_percent,
+                            window_minutes: FIVE_HOUR_MINUTES,
+                            resets_at,
+                        });
+                    }
+                    Some("weekly") => {
+                        weekly = Some(QuotaWindow {
+                            used_percent,
+                            window_minutes: WEEK_MINUTES,
+                            resets_at,
+                        });
+                    }
+                    _ => {}
+                }
+            }
+            (five_hour.is_some() || weekly.is_some()).then_some(AgyQuotaGroup {
+                name,
+                five_hour,
+                weekly,
+            })
+        })
+        .collect();
+    (!parsed.is_empty()).then_some(parsed)
+}
+
+fn agy_executable() -> Option<PathBuf> {
+    utils::shell::resolve_executable_path_blocking("agy").or_else(|| {
+        dirs::home_dir()
+            .map(|home| home.join(".local").join("bin").join("agy"))
+            .filter(|path| path.is_file())
+    })
+}
+
+fn run_agy_usage() -> Option<Vec<AgyQuotaGroup>> {
+    let program = agy_executable()?;
+    let mut child = std::process::Command::new(program)
+        .args(["usage", "--json"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .ok()?;
+    let started = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => break,
+            Ok(Some(_)) | Err(_) => return None,
+            Ok(None) if started.elapsed() >= AGY_USAGE_TIMEOUT => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(100)),
+        }
+    }
+    let mut text = String::new();
+    child.stdout.take()?.read_to_string(&mut text).ok()?;
+    parse_agy_usage(&text)
+}
+
+/// Antigravity quota groups: cached, refreshed only after an Antigravity run.
+/// A failed refresh keeps the previous numbers.
+fn agy_quota_groups() -> Option<Vec<AgyQuotaGroup>> {
+    let mut guard = AGY_USAGE
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    if guard.fetched && !guard.stale {
+        return guard.groups.clone();
+    }
+    if let Some(groups) = run_agy_usage() {
+        guard.groups = Some(groups);
+    }
+    guard.fetched = true;
+    guard.stale = false;
+    guard.groups.clone()
+}
+
+/// The quota group an Antigravity model draws from: Claude and GPT models
+/// share one group, everything else (Gemini) the other.
+fn agy_group_for_model<'a>(
+    groups: &'a [AgyQuotaGroup],
+    model: Option<&str>,
+) -> Option<&'a AgyQuotaGroup> {
+    let model = model.unwrap_or_default().to_ascii_lowercase();
+    let wants_partner = ["claude", "gpt", "openai"]
+        .iter()
+        .any(|family| model.contains(family));
+    let matches = |group: &&AgyQuotaGroup| {
+        let name = group.name.to_ascii_lowercase();
+        if wants_partner {
+            name.contains("claude") || name.contains("gpt")
+        } else {
+            name.contains("gemini")
+        }
+    };
+    groups.iter().find(matches).or_else(|| groups.first())
+}
+
+fn agy_quotas_from(
+    groups: &[AgyQuotaGroup],
+    models: &[String],
+    now_unix: i64,
+) -> Vec<RuntimeQuota> {
+    let quota = |model: Option<&str>| {
+        let group = agy_group_for_model(groups, model)?;
+        let severity_percent = compute_severity(
+            group.five_hour.as_ref(),
+            group.weekly.as_ref(),
+            false,
+            None,
+            now_unix,
+        );
+        Some(RuntimeQuota {
+            scope_key: scope_key("ANTIGRAVITY", model),
+            runner: "ANTIGRAVITY".to_string(),
+            model_name: model.map(str::to_string),
+            source: QuotaSource::ExactLocal,
+            plan: Some(group.name.clone()),
+            primary: group.five_hour.clone(),
+            secondary: group.weekly.clone(),
+            limit_reached: false,
+            learned_samples: 0,
+            cooldown_until: None,
+            last_hit_kind: None,
+            severity_percent,
+            observed_at: Some(Utc::now().to_rfc3339()),
+        })
+    };
+    std::iter::once(None)
+        .chain(models.iter().map(|model| Some(model.as_str())))
+        .filter_map(quota)
+        .collect()
+}
+
+pub fn agy_quotas(models: &[String]) -> Vec<RuntimeQuota> {
+    agy_quota_groups()
+        .map(|groups| agy_quotas_from(&groups, models, Utc::now().timestamp()))
+        .unwrap_or_default()
+}
+
+/// Models Antigravity members use, so each gets its own group's quota.
+async fn antigravity_models(pool: &SqlitePool) -> Vec<String> {
+    sqlx::query_scalar::<_, String>(
+        r#"SELECT DISTINCT model FROM (
+               SELECT json_extract(sa.execution_config, '$.model_name') AS model
+               FROM chat_session_agents sa
+               JOIN chat_agents a ON a.id = sa.agent_id
+               WHERE a.runner_type = 'ANTIGRAVITY'
+               UNION
+               SELECT model_name AS model FROM chat_agents WHERE runner_type = 'ANTIGRAVITY'
+           )
+           WHERE model IS NOT NULL AND TRIM(model) != ''"#,
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default()
+}
+
+/// Every runtime whose quota can be read locally (synchronous fallback).
+pub fn all_quotas() -> Vec<RuntimeQuota> {
+    codex_quota().into_iter().chain(claude_quota()).collect()
+}
+
+/// Full three-tier quota snapshot: exact numbers for Codex, Claude Code and
+/// Antigravity (L1) plus all learned/cooldown scopes (L2/L3).
 pub async fn all_quotas_with_db(pool: &SqlitePool) -> Vec<RuntimeQuota> {
-    let (codex_res, db_rows) = tokio::join!(
+    let models = antigravity_models(pool).await;
+    let (codex_res, claude_res, agy_res, db_rows) = tokio::join!(
         tokio::task::spawn_blocking(codex_quota),
+        tokio::task::spawn_blocking(claude_quota),
+        tokio::task::spawn_blocking(move || agy_quotas(&models)),
         RuntimeQuotaState::find_all(pool),
     );
 
     let mut exact = Vec::new();
-    if let Ok(Some(codex)) = codex_res {
-        exact.push(codex);
-    }
+    exact.extend(codex_res.ok().flatten());
+    exact.extend(claude_res.ok().flatten());
+    exact.extend(agy_res.unwrap_or_default());
     let states = db_rows.unwrap_or_default();
     merge_quotas(exact, &states, Utc::now())
 }
@@ -399,6 +824,93 @@ pub async fn all_quotas_with_db(pool: &SqlitePool) -> Vec<RuntimeQuota> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_claude_rate_limit_events() {
+        let now = Utc::now();
+        let line = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1796980800,"rateLimitType":"five_hour","unifiedWindows":{"five_hour":{"utilization":0.06,"resetsAt":1796980800,"status":"allowed"},"seven_day":{"utilization":0.33,"resetsAt":1797372000,"status":"allowed"}}},"uuid":"x"}"#;
+        let limits = parse_claude_rate_limit_line(line, now).unwrap();
+        assert!((limits.five_hour.unwrap().used_percent - 6.0).abs() < 1e-9);
+        assert_eq!(limits.seven_day.unwrap().resets_at, Some(1797372000));
+        assert!(!limits.limit_reached);
+        assert!(parse_claude_rate_limit_line(r#"{"type":"assistant"}"#, now).is_none());
+        assert!(parse_claude_rate_limit_line("not json rate_limit_event", now).is_none());
+
+        let rejected = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","unifiedWindows":{"five_hour":{"utilization":1.0,"resetsAt":1796980800,"status":"rejected"}}}}"#;
+        assert!(
+            parse_claude_rate_limit_line(rejected, now)
+                .unwrap()
+                .limit_reached
+        );
+
+        let quota = claude_quota_from(&limits, 1_796_970_000).unwrap();
+        assert_eq!(quota.runner, "CLAUDE_CODE");
+        assert_eq!(quota.source, QuotaSource::ExactLocal);
+        assert_eq!(quota.primary.unwrap().window_minutes, 300);
+        assert_eq!(quota.secondary.unwrap().window_minutes, 10_080);
+    }
+
+    #[test]
+    fn older_claude_events_never_overwrite_newer_ones() {
+        let window = |used: f64, resets: i64| {
+            Some(ObservedWindow {
+                used_percent: used,
+                resets_at: Some(resets),
+            })
+        };
+        let limits = |five, seven| ClaudeRateLimits {
+            five_hour: five,
+            seven_day: seven,
+            limit_reached: false,
+            observed_at: None,
+        };
+        let current = limits(window(40.0, 200), window(30.0, 900));
+
+        // Same window, lower usage: an older event replayed from history.
+        assert!(
+            merge_claude_rate_limits(&current, limits(window(20.0, 200), window(25.0, 900)))
+                .is_none()
+        );
+        // Earlier window entirely.
+        assert!(merge_claude_rate_limits(&current, limits(window(90.0, 100), None)).is_none());
+        // Same window, higher usage.
+        let merged = merge_claude_rate_limits(&current, limits(window(55.0, 200), None)).unwrap();
+        assert_eq!(merged.five_hour.unwrap().used_percent, 55.0);
+        assert_eq!(merged.seven_day.unwrap().used_percent, 30.0);
+        // A new window after reset starts low but wins.
+        let merged = merge_claude_rate_limits(&current, limits(window(2.0, 500), None)).unwrap();
+        assert_eq!(merged.five_hour.unwrap().used_percent, 2.0);
+    }
+
+    #[test]
+    fn parses_agy_usage_and_picks_the_group_for_each_model() {
+        let text = r#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[
+            {"name":"Gemini Models","buckets":[
+                {"id":"gemini-weekly","window":"weekly","remaining_fraction":0.55,"reset_time":"2026-12-15T01:24:37Z"},
+                {"id":"gemini-5h","window":"5h","remaining_fraction":0.79,"reset_time":"2026-12-11T11:01:40Z"}]},
+            {"name":"Claude and GPT models","buckets":[
+                {"id":"partner-weekly","window":"weekly","remaining_fraction":1,"reset_time":""},
+                {"id":"partner-5h","window":"5h","remaining_fraction":1}]}]}}}"#;
+        let groups = parse_agy_usage(text).unwrap();
+        assert_eq!(groups.len(), 2);
+        let gemini = &groups[0];
+        assert!((gemini.five_hour.as_ref().unwrap().used_percent - 21.0).abs() < 1e-6);
+        assert!((gemini.weekly.as_ref().unwrap().used_percent - 45.0).abs() < 1e-6);
+        assert_eq!(groups[1].weekly.as_ref().unwrap().resets_at, None);
+
+        let models = vec!["gemini-4-neon".to_string(), "claude-opus-5-5".to_string()];
+        let quotas = agy_quotas_from(&groups, &models, 1_796_970_000);
+        assert_eq!(quotas.len(), 3);
+        assert_eq!(quotas[0].scope_key, "ANTIGRAVITY");
+        assert_eq!(quotas[0].plan.as_deref(), Some("Gemini Models"));
+        assert_eq!(quotas[1].model_name.as_deref(), Some("gemini-4-neon"));
+        assert_eq!(quotas[1].plan.as_deref(), Some("Gemini Models"));
+        assert_eq!(quotas[2].plan.as_deref(), Some("Claude and GPT models"));
+        assert_eq!(quotas[2].primary.as_ref().unwrap().used_percent, 0.0);
+
+        assert!(parse_agy_usage(r#"{"status":"ERROR"}"#).is_none());
+        assert!(parse_agy_usage("not json").is_none());
+    }
 
     #[test]
     fn reads_the_newest_rate_limit_record() {

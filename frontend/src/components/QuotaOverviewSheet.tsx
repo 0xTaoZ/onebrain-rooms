@@ -113,7 +113,7 @@ export function QuotaOverviewSheet({
                     <strong>{quota.runner}{quota.model_name ? ` · ${quota.model_name}` : ''}</strong>
                     <span className="ui-brain-pill">{quotaSourceLabel(quota, zh)}</span>
                   </div>
-                  <QuotaBars quota={quota} zh={zh} />
+                  <QuotaBars quota={quota} zh={zh} locale={locale} />
                 </div>
               ))}
             </div>
