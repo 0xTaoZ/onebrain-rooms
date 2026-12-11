@@ -267,6 +267,7 @@ const SplitLineRow: React.FC<{
 
 const DiffInlineAnnotationsBlock: React.FC<{
   zh: boolean;
+  locale: string;
   effectiveFilePath: string;
   saved: DiffLineAnnotation[];
   draftRange: DraftRange | null;
@@ -278,6 +279,7 @@ const DiffInlineAnnotationsBlock: React.FC<{
   onSaveDraft: () => void;
 }> = ({
   zh,
+  locale,
   effectiveFilePath,
   saved,
   draftRange,
@@ -326,7 +328,7 @@ const DiffInlineAnnotationsBlock: React.FC<{
           </span>
           <span>
             {zh
-              ? "Shift+点击其他行可扩展区间"
+              ? (locale === "zh-TW" ? "Shift+點選其他行可擴充套件區間" : "Shift+点击其他行可扩展区间")
               : "Shift+click another line to extend range"}
           </span>
         </div>
@@ -346,7 +348,7 @@ const DiffInlineAnnotationsBlock: React.FC<{
           }}
           placeholder={
             zh
-              ? "输入批注内容（Cmd/Ctrl+Enter 保存）…"
+              ? (locale === "zh-TW" ? "輸入批註內容（Cmd/Ctrl+Enter 儲存）…" : "输入批注内容（Cmd/Ctrl+Enter 保存）…")
               : "Add review note (Cmd/Ctrl+Enter to save)…"
           }
           className="w-full rounded border border-[var(--hairline)] bg-[var(--surface-2)] px-2.5 py-1.5 text-[12px] text-[var(--ink)] focus:border-[var(--primary)] focus:outline-none"
@@ -365,7 +367,7 @@ const DiffInlineAnnotationsBlock: React.FC<{
             onClick={onSaveDraft}
             className="rounded bg-[var(--primary)] px-2.5 py-1 text-[12px] font-medium text-white disabled:opacity-50"
           >
-            {zh ? "添加批注" : "Add note"}
+            {zh ? (locale === "zh-TW" ? "新增批註" : "添加批注") : "Add note"}
           </button>
         </div>
       </div>
@@ -383,7 +385,7 @@ export const DiffViewTab: React.FC<DiffViewTabProps> = ({
 }) => {
   const { t } = useAppTranslation();
   const { locale, members, activeSessionId, showToast } = useWorkspace();
-  const zh = locale === "zh";
+  const zh = (locale === "zh" || locale === "zh-TW");
   const [diffMode, setDiffMode] = useState<"unified" | "split">("unified");
   const [sourceDiff, setSourceDiff] = useState<SourceControlDiffResponse | null>(
     null,
@@ -517,7 +519,7 @@ export const DiffViewTab: React.FC<DiffViewTabProps> = ({
     if (annotations.length === 0) return;
     const targetSessionId = sessionId ?? sourceSessionId ?? activeSessionId;
     if (!targetSessionId) {
-      showToast(zh ? "请先选择一个群聊会话" : "Open a chat session first");
+      showToast(zh ? (locale === "zh-TW" ? "請先選擇一個群聊對話" : "请先选择一个群聊会话") : "Open a chat session first");
       return;
     }
     const prompt = formatAnnotationsPrompt(annotations, selectedAgentHandle);
@@ -812,6 +814,7 @@ export const DiffViewTab: React.FC<DiffViewTabProps> = ({
                       />
                       <DiffInlineAnnotationsBlock
                         zh={zh}
+                        locale={locale}
                         effectiveFilePath={effectiveFilePath}
                         saved={matchingSaved}
                         draftRange={draftRange}
@@ -861,6 +864,7 @@ export const DiffViewTab: React.FC<DiffViewTabProps> = ({
                       />
                       <DiffInlineAnnotationsBlock
                         zh={zh}
+                        locale={locale}
                         effectiveFilePath={effectiveFilePath}
                         saved={matchingSaved}
                         draftRange={draftRange}
@@ -895,7 +899,7 @@ export const DiffViewTab: React.FC<DiffViewTabProps> = ({
         >
           <span className="text-[12px] font-medium text-[var(--ink)]">
             {zh
-              ? `已记录 ${annotations.length} 条行级批注`
+              ? (locale === "zh-TW" ? `已記錄 ${annotations.length} 條行級批註` : `已记录 ${annotations.length} 条行级批注`)
               : `${annotations.length} line annotation${annotations.length > 1 ? "s" : ""}`}
           </span>
           <div className="flex flex-wrap items-center gap-2">
@@ -903,11 +907,11 @@ export const DiffViewTab: React.FC<DiffViewTabProps> = ({
               <select
                 value={selectedAgentHandle}
                 onChange={(e) => setSelectedAgentHandle(e.target.value)}
-                aria-label={zh ? "指定接收批注的 Agent" : "Target agent"}
+                aria-label={zh ? (locale === "zh-TW" ? "指定接收批註的 Agent" : "指定接收批注的 Agent") : "Target agent"}
                 className="h-8 rounded border border-[var(--hairline)] bg-[var(--surface-1)] px-2 text-[12px] text-[var(--ink)]"
               >
                 <option value="">
-                  {zh ? "默认路由 (@不指定)" : "Auto-route (@any)"}
+                  {zh ? (locale === "zh-TW" ? "預設路由 (@不指定)" : "默认路由 (@不指定)") : "Auto-route (@any)"}
                 </option>
                 {members.map((member) => {
                   const handle = member.name.replace(/^@/, "");
@@ -932,7 +936,7 @@ export const DiffViewTab: React.FC<DiffViewTabProps> = ({
               className="inline-flex items-center gap-1.5 rounded bg-[var(--primary)] px-3 py-1 text-[12px] font-medium text-white hover:opacity-95"
             >
               <Send className="h-3.5 w-3.5" />
-              {zh ? "发给 Agent 修改" : "Send to agent"}
+              {zh ? (locale === "zh-TW" ? "發給 Agent 修改" : "发给 Agent 修改") : "Send to agent"}
             </button>
           </div>
         </div>

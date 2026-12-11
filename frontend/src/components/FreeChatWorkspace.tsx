@@ -307,7 +307,7 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
   }, []);
   const handleAdoptComparedReply = useCallback(
     async (question: string, winner: Message, peers: Message[]) => {
-      const zh = locale === "zh";
+      const zh = (locale === "zh" || locale === "zh-TW");
       setAdoptingReplyId(winner.id);
       try {
         const res = await brainApi.adoptDecision({
@@ -323,7 +323,7 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
         setAdoptedReplyIds((prev) => new Set(prev).add(winner.id));
         showToast(
           zh
-            ? `已采纳并写入共享大脑: ${res.path}`
+            ? (locale === "zh-TW" ? `已採納並寫入共享大腦: ${res.path}` : `已采纳并写入共享大脑: ${res.path}`)
             : `Adopted into Team brain: ${res.path}`,
         );
       } catch (err) {
@@ -1042,7 +1042,7 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
     try {
       await deleteQueuedMessage(sessionId, queueId);
     } catch {
-      showToast("删除排队消息失败");
+      showToast((locale === "zh-TW" ? "刪除排隊訊息失敗" : "删除排队消息失败"));
     } finally {
       setQueueActionPending(queueId, false);
     }
@@ -1058,7 +1058,7 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
     try {
       await continueMemberQueue(sessionId, sessionAgentId);
     } catch {
-      showToast("继续执行队列失败");
+      showToast((locale === "zh-TW" ? "繼續執行佇列失敗" : "继续执行队列失败"));
     } finally {
       setQueueActionPending(actionId, false);
     }
@@ -1605,7 +1605,7 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
               <EmptyChatExamples
                 sessionId={activeSessionId}
                 memberNames={members.map((member) => member.name.replace(/^@/, ""))}
-                zh={locale === "zh"}
+                locale={locale}
                 onPick={notifyChatInputPrefill}
               />
             )}
@@ -1636,15 +1636,15 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
                       className="font-semibold text-[var(--ink)]"
                       style={{ fontSize: `${chatMessageFontSize}px` }}
                     >
-                      {msg.isUser ? (theme === "paper" ? (locale === "zh" ? "你" : "You") : "you") : displayChatSenderName(msg.sender)}
+                      {msg.isUser ? (theme === "paper" ? ((locale === "zh" || locale === "zh-TW") ? "你" : "You") : "you") : displayChatSenderName(msg.sender)}
                     </span>
                     {/* Show a chosen model; a bare runtime id (CLAUDE_CODE) adds nothing next to the name. */}
                     {msg.model && !/^[A-Z][A-Z0-9_]*$/.test(msg.model) && (
                       modelDiffers(msg.requestedModel, msg.model) ? (
                         <span
                           className="rounded-md bg-[#fff1d6] px-1.5 py-0.5 text-[10px] text-[#8a5a00] shrink-0 select-text"
-                          title={locale === "zh"
-                            ? `你选的是 ${msg.requestedModel}，CLI 实际用了 ${msg.model}`
+                          title={(locale === "zh" || locale === "zh-TW")
+                            ? (locale === "zh-TW" ? `你選的是 ${msg.requestedModel}，CLI 實際用了 ${msg.model}` : `你选的是 ${msg.requestedModel}，CLI 实际用了 ${msg.model}`)
                             : `You picked ${msg.requestedModel}; the CLI ran ${msg.model}`}
                         >
                           {runtimeModelLabel(msg.model)} ≠ {runtimeModelLabel(msg.requestedModel ?? "")}
@@ -1722,7 +1722,7 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
                       {compareGroupsBySourceId.has(msg.id) && (() => {
                         const group = compareGroupsBySourceId.get(msg.id)!;
                         const isExpanded = expandedCompareIds.has(msg.id);
-                        const zh = locale === "zh";
+                        const zh = (locale === "zh" || locale === "zh-TW");
                         return (
                           <div className="mt-2">
                             <button
@@ -1733,9 +1733,9 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
                               <Columns2 className="h-3.5 w-3.5 shrink-0" />
                               <span>
                                 {isExpanded
-                                  ? (zh ? "收起对比" : "Hide compare")
+                                  ? (zh ? (locale === "zh-TW" ? "收起對比" : "收起对比") : "Hide compare")
                                   : (zh
-                                      ? `并排对比 ${group.replies.length} 份回答`
+                                      ? (locale === "zh-TW" ? `並排對比 ${group.replies.length} 份回答` : `并排对比 ${group.replies.length} 份回答`)
                                       : `Compare ${group.replies.length} replies`)}
                               </span>
                             </button>
@@ -1789,10 +1789,10 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
                                         >
                                           {isAdopted ? <Check size={12} /> : <Brain size={12} />}
                                           {isAdopted
-                                            ? (zh ? "已写入大脑" : "Saved to brain")
+                                            ? (zh ? (locale === "zh-TW" ? "已寫入大腦" : "已写入大脑") : "Saved to brain")
                                             : isAdopting
-                                              ? (zh ? "写入中…" : "Saving…")
-                                              : (zh ? "采纳并记入大脑" : "Adopt to brain")}
+                                              ? (zh ? (locale === "zh-TW" ? "寫入中…" : "写入中…") : "Saving…")
+                                              : (zh ? (locale === "zh-TW" ? "採納並記入大腦" : "采纳并记入大脑") : "Adopt to brain")}
                                         </button>
                                         <button
                                           type="button"

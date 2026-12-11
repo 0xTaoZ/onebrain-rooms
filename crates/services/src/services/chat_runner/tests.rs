@@ -4331,7 +4331,7 @@ fn resolve_prompt_language_prefers_message_meta_over_system_locale() {
     assert_eq!(language.code, "zh-Hant");
     assert_eq!(
         language.instruction,
-        "You MUST respond in Traditional Chinese."
+        "You MUST respond in Traditional Chinese as used in Taiwan (zh-TW), using Taiwanese terminology."
     );
 }
 
@@ -4343,7 +4343,7 @@ fn infer_prompt_language_prefers_traditional_chinese_hint_chars() {
     assert_eq!(language.code, "zh-Hant");
     assert_eq!(
         language.instruction,
-        "You MUST respond in Traditional Chinese."
+        "You MUST respond in Traditional Chinese as used in Taiwan (zh-TW), using Taiwanese terminology."
     );
 }
 

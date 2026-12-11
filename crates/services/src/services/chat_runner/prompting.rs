@@ -1286,7 +1286,7 @@ impl ChatRunner {
             UiLanguage::ZhHant => ResolvedPromptLanguage {
                 setting: "traditional_chinese",
                 code: "zh-Hant",
-                instruction: "You MUST respond in Traditional Chinese.",
+                instruction: "You MUST respond in Traditional Chinese as used in Taiwan (zh-TW), using Taiwanese terminology.",
             },
             UiLanguage::Ja => ResolvedPromptLanguage {
                 setting: "japanese",

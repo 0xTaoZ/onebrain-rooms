@@ -7,16 +7,16 @@ import { useRuntimeQuota } from './QuotaBars';
 export function PaperChatHeader({ filesOpen, filesAvailable, onToggleFiles }: { filesOpen: boolean; filesAvailable: boolean; onToggleFiles: () => void }) {
   const { sessions, activeSessionId, members, membersAsync, locale } = useWorkspace();
   const quotas = useRuntimeQuota();
-  const zh = locale === 'zh';
+  const zh = (locale === 'zh' || locale === 'zh-TW');
   const session = sessions.find(item => item.id === activeSessionId);
   const working = members.filter(member => member.status === 'run').length;
   const subtitle = membersAsync.loading
-    ? (zh ? '正在加载成员…' : 'Loading members…')
+    ? (zh ? (locale === 'zh-TW' ? '正在載入成員…' : '正在加载成员…') : 'Loading members…')
     : membersAsync.error
-      ? (zh ? '成员信息不可用' : 'Members unavailable')
+      ? (zh ? (locale === 'zh-TW' ? '成員資訊不可用' : '成员信息不可用') : 'Members unavailable')
       : working > 0
-        ? (zh ? `${members.length} 位成员 · ${working} 位正在工作` : `${members.length} members · ${working} working`)
-        : (zh ? `${members.length} 位成员` : `${members.length} members`);
+        ? (zh ? (locale === 'zh-TW' ? `${members.length} 位成員 · ${working} 位正在工作` : `${members.length} 位成员 · ${working} 位正在工作`) : `${members.length} members · ${working} working`)
+        : (zh ? (locale === 'zh-TW' ? `${members.length} 位成員` : `${members.length} 位成员`) : `${members.length} members`);
   const nowSec = Date.now() / 1000;
   const topQuota = quotas[0];
   const topPercent = topQuota
@@ -34,34 +34,34 @@ export function PaperChatHeader({ filesOpen, filesAvailable, onToggleFiles }: { 
     : null;
   const quotaLevel = topCooldownMin !== null || topPercent >= 90 ? 'high' : topPercent >= 80 ? 'mid' : 'ok';
   const quotaLabel = topCooldownMin !== null
-    ? (zh ? `${topQuota?.runner} 冷却 ${topCooldownMin}m` : `${topQuota?.runner} ${topCooldownMin}m`)
+    ? (zh ? (locale === 'zh-TW' ? `${topQuota?.runner} 冷卻 ${topCooldownMin}m` : `${topQuota?.runner} 冷却 ${topCooldownMin}m`) : `${topQuota?.runner} ${topCooldownMin}m`)
     : topQuota
       ? `${topQuota.runner} ${Math.round(topPercent)}%`
-      : (zh ? '额度' : 'Quotas');
+      : (zh ? (locale === 'zh-TW' ? '額度' : '额度') : 'Quotas');
   const tool = (label: string, onClick: () => void, icon: React.ReactNode) => (
     <button type="button" className="paper-icon-button" aria-label={label} title={label} onClick={onClick}>{icon}</button>
   );
   return <header className="paper-chat-heading">
-    <div><h1>{session?.title ?? (zh ? '协作聊天' : 'Team chat')}</h1><p>{subtitle}</p></div>
+    <div><h1>{session?.title ?? (zh ? (locale === 'zh-TW' ? '協作聊天' : '协作聊天') : 'Team chat')}</h1><p>{subtitle}</p></div>
     <div className="paper-chat-actions">
       <button
         type="button"
         className="paper-quota-pill"
         data-level={quotaLevel}
-        title={zh ? '查看实时额度与自动换家策略' : 'View subscription quotas and auto-failover'}
+        title={zh ? (locale === 'zh-TW' ? '檢視即時額度與自動換家策略' : '查看实时额度与自动换家策略') : 'View subscription quotas and auto-failover'}
         onClick={() => openAppPanel('quota')}
       >
         <i className="paper-quota-dot" aria-hidden="true" />
         <Activity size={13} />
         <span>{quotaLabel}</span>
       </button>
-      {tool(zh ? '历史证据召回 (Brain Recall)' : 'Brain Recall (Evidence)', () => openAppPanel('recall'), <Database size={20} />)}
-      {tool(zh ? '共享大脑' : 'Shared brain', () => openAppPanel('brain'), <Brain size={20} />)}
-      {tool(zh ? '定时任务' : 'Schedules', () => openAppPanel('schedules'), <CalendarClock size={20} />)}
-      {tool(zh ? '活动记录' : 'Activity log', () => openAppPanel('activity'), <History size={20} />)}
+      {tool(zh ? (locale === 'zh-TW' ? '歷史證據召回 (Brain Recall)' : '历史证据召回 (Brain Recall)') : 'Brain Recall (Evidence)', () => openAppPanel('recall'), <Database size={20} />)}
+      {tool(zh ? (locale === 'zh-TW' ? '共享大腦' : '共享大脑') : 'Shared brain', () => openAppPanel('brain'), <Brain size={20} />)}
+      {tool(zh ? (locale === 'zh-TW' ? '定時任務' : '定时任务') : 'Schedules', () => openAppPanel('schedules'), <CalendarClock size={20} />)}
+      {tool(zh ? (locale === 'zh-TW' ? '活動記錄' : '活动记录') : 'Activity log', () => openAppPanel('activity'), <History size={20} />)}
       <span className="paper-chat-actions-divider" aria-hidden="true" />
-      {tool(zh ? '添加成员' : 'Add members', openGroupMemberPicker, <Users size={20} />)}
-      <button type="button" className="paper-icon-button" aria-label={zh ? '文件与变更' : 'Files and changes'} disabled={!filesAvailable} title={filesAvailable ? (zh ? '文件与变更' : 'Files and changes') : (zh ? '请放大窗口查看文件与变更' : 'Widen the window to view files and changes')} aria-pressed={filesOpen} onClick={onToggleFiles}><PanelRight size={20} /></button>
+      {tool(zh ? (locale === 'zh-TW' ? '新增成員' : '添加成员') : 'Add members', openGroupMemberPicker, <Users size={20} />)}
+      <button type="button" className="paper-icon-button" aria-label={zh ? (locale === 'zh-TW' ? '檔案與變更' : '文件与变更') : 'Files and changes'} disabled={!filesAvailable} title={filesAvailable ? (zh ? (locale === 'zh-TW' ? '檔案與變更' : '文件与变更') : 'Files and changes') : (zh ? (locale === 'zh-TW' ? '請放大視窗檢視檔案與變更' : '请放大窗口查看文件与变更') : 'Widen the window to view files and changes')} aria-pressed={filesOpen} onClick={onToggleFiles}><PanelRight size={20} /></button>
     </div>
   </header>;
 }

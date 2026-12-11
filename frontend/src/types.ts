@@ -49,7 +49,7 @@ export type MemberQueuesBySessionAgentId = Record<string, MemberQueueSnapshot>;
 export type Theme = 'dark' | 'light' | 'paper';
 export type ThemePreference = Theme | 'system';
 
-export type Locale = 'en' | 'zh' | 'ja' | 'ko' | 'fr' | 'es';
+export type Locale = 'en' | 'zh' | 'zh-TW' | 'ja' | 'ko' | 'fr' | 'es';
 
 export interface Member {
   id: string;
