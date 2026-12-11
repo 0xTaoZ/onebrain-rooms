@@ -661,6 +661,60 @@ impl QueuedMessageService {
         })
     }
 
+    /// Like [`Self::finalize_completed_run_cas`], for a run whose message is
+    /// about to run again (protocol retry or quota failover). The delivery
+    /// goes back to `queued` instead of `completed`: the ledger allows one
+    /// delivery per message and member, so a completed one would make the
+    /// retry look already handled and drop it without a trace.
+    pub async fn requeue_completed_run_for_retry_cas(
+        &self,
+        pool: &SqlitePool,
+        run_id: Uuid,
+        session_agent_id: Uuid,
+        expected_delivery_revision: i64,
+    ) -> Result<RunQueueFinalization, sqlx::Error> {
+        let session_id = ChatSessionAgent::find_by_id(pool, session_agent_id)
+            .await?
+            .ok_or(sqlx::Error::RowNotFound)?
+            .session_id;
+        let mut transaction = pool.begin().await?;
+        let updated_agent = ChatSessionAgent::update_state_for_run_in_transaction(
+            &mut transaction,
+            session_agent_id,
+            run_id,
+            ChatSessionAgentState::Idle,
+        )
+        .await?;
+        let requeued = if updated_agent.is_some() {
+            ChatMessageQueue::requeue_by_run_cas_in_transaction(
+                &mut transaction,
+                run_id,
+                expected_delivery_revision,
+            )
+            .await?
+        } else {
+            None
+        };
+        if requeued.is_none() {
+            transaction.rollback().await?;
+            let runtime_revision = self.current_runtime_revision(pool, session_id).await?;
+            return Ok(RunQueueFinalization {
+                applied: false,
+                next: None,
+                runtime_revision,
+            });
+        }
+        let runtime_revision =
+            ChatMessageQueue::current_runtime_revision_in_transaction(&mut transaction, session_id)
+                .await?;
+        transaction.commit().await?;
+        Ok(RunQueueFinalization {
+            applied: true,
+            next: None,
+            runtime_revision,
+        })
+    }
+
     /// Atomically move the member to dead and finalize the queue row guarded by `run_id`.
     pub async fn finalize_failed_run(
         &self,
@@ -1951,6 +2005,69 @@ mod tests {
             .expect("repeat stale finalization");
         assert!(!stale.applied);
         assert!(stale.next.is_none());
+    }
+
+    #[tokio::test]
+    async fn retried_run_requeues_its_delivery_so_the_retry_can_claim_it() {
+        let pool = setup_pool().await;
+        let service = QueuedMessageService::new();
+        let member = Uuid::new_v4();
+        let first_data = sample_create(member);
+        insert_running_member(&pool, member, &first_data).await;
+        let first = service
+            .create_queued(&pool, &first_data)
+            .await
+            .expect("create first queue row");
+        let claimed = service
+            .claim_next(&pool, member)
+            .await
+            .expect("claim first")
+            .expect("first claimed");
+        let run_id = Uuid::new_v4();
+        let running = service
+            .bind_run(&pool, claimed.id, run_id)
+            .await
+            .expect("bind run")
+            .expect("run bound");
+        // A later message waits behind the run.
+        let later = service
+            .create_queued(&pool, &sample_create(member))
+            .await
+            .expect("create later queue row");
+
+        let stale = service
+            .requeue_completed_run_for_retry_cas(&pool, run_id, member, running.revision - 1)
+            .await
+            .expect("stale CAS is handled");
+        assert!(!stale.applied);
+
+        let requeued = service
+            .requeue_completed_run_for_retry_cas(&pool, run_id, member, running.revision)
+            .await
+            .expect("requeue for retry");
+        assert!(requeued.applied);
+        assert!(
+            requeued.next.is_none(),
+            "the retry claims it, not the finalizer"
+        );
+
+        // Dispatching the retry reuses the same message: the ledger hands back
+        // the queued row instead of a completed one...
+        let again = service
+            .create_queued(&pool, &first_data)
+            .await
+            .expect("retry delivery");
+        assert_eq!(again.id, first.id);
+        assert_eq!(again.status, QueuedMessageStatus::Queued);
+        assert!(again.run_id.is_none());
+        // ...and it is claimed before the later message.
+        let next = service
+            .claim_next(&pool, member)
+            .await
+            .expect("claim retry")
+            .expect("retry claimed");
+        assert_eq!(next.id, first.id);
+        assert_ne!(next.id, later.id);
     }
 
     #[tokio::test]
