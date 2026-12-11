@@ -2764,20 +2764,29 @@ impl ChatRunner {
                     "failed to stage member context cursor"
                 );
             }
-            // Changes made to the team brain outside a run belong to the user, not the next agent.
-            if let Err(err) = tokio::task::spawn_blocking(|| {
-                crate::services::brain::commit(
+            // Track this run's writes to the team brain. Changes made outside
+            // OneBrain are committed as the user's first; files another run is
+            // still writing are left for that run. Dropped on an early return.
+            let brain_author = format!("@{}", agent.name.trim_start_matches('@'));
+            let brain_run = match tokio::task::spawn_blocking(move || {
+                crate::services::brain::begin_run(
                     &crate::services::brain::brain_dir(),
-                    Some("you"),
-                    "Changes made outside OneBrain",
+                    &brain_author,
                 )
             })
             .await
-            .map_err(|err| err.to_string())
-            .and_then(|result| result.map_err(|err| err.to_string()))
             {
-                tracing::warn!(run_id = %run_id, error = %err, "failed to commit outside brain changes");
-            }
+                Ok((brain_run, outside)) => {
+                    if let Err(err) = outside {
+                        tracing::warn!(run_id = %run_id, error = %err, "failed to commit outside brain changes");
+                    }
+                    Some(brain_run)
+                }
+                Err(err) => {
+                    tracing::warn!(run_id = %run_id, error = %err, "team brain tracking task failed");
+                    None
+                }
+            };
             // Snapshot the working tree first, so the user can undo this run's changes.
             {
                 let repo = PathBuf::from(&workspace_path);
@@ -3145,6 +3154,7 @@ impl ChatRunner {
                 effective_execution.runner_type == BaseCodingAgent::Codex,
                 acp_full_access,
                 run_failover_ctx,
+                brain_run,
             );
 
             self.spawn_exit_watcher(

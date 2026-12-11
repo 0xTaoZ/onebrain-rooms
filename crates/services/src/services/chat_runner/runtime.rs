@@ -1365,8 +1365,11 @@ impl ChatRunner {
         suppress_codex_tool_runtime_details: bool,
         acp_full_access: bool,
         failover_ctx: failover::RunFailoverContext,
+        brain_run: Option<crate::services::brain::BrainRun>,
     ) {
         let db = self.db.clone();
+        // Finished once, when the run ends; dropped otherwise.
+        let mut brain_run = brain_run;
         let sender = self.sender_for(session_id);
         let activity_path = run_dir.join(RUN_ACTIVITY_FILE_NAME);
         let stream_filter = StreamPatchFilter {
@@ -1787,17 +1790,11 @@ impl ChatRunner {
                         );
 
                         // Commit what this run wrote to the team brain, with the agent as author.
-                        {
+                        if let Some(brain_run) = brain_run.take() {
                             let author = format!("@{}", agent_name.trim_start_matches('@'));
                             let message = format!("{author}: run {run_id}");
-                            match tokio::task::spawn_blocking(move || {
-                                crate::services::brain::commit(
-                                    &crate::services::brain::brain_dir(),
-                                    Some(&author),
-                                    &message,
-                                )
-                            })
-                            .await
+                            match tokio::task::spawn_blocking(move || brain_run.finish(&message))
+                                .await
                             {
                                 Ok(Err(err)) => tracing::warn!(run_id = %run_id, error = %err, "failed to commit team brain changes"),
                                 Err(err) => tracing::warn!(run_id = %run_id, error = %err, "team brain commit task failed"),
