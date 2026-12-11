@@ -2662,19 +2662,33 @@ impl ChatRunner {
                         let delivery_service = QueuedMessageService::new();
                         let current_delivery =
                             delivery_service.find_by_run_id(&db.pool, run_id).await;
+                        // A retry or failover runs the same message again, so its
+                        // delivery is requeued rather than completed.
+                        let reruns_message =
+                            protocol_retry_request.is_some() || quota_failover_request.is_some();
                         let (finalization_applied, next_queued_entry) = match current_delivery {
                             Ok(Some(delivery)) if final_state == ChatSessionAgentState::Idle => {
-                                match delivery_service
-                                    .finalize_completed_run_cas(
-                                        &db.pool,
-                                        run_id,
-                                        session_agent_id,
-                                        delivery.revision,
-                                        protocol_retry_request.is_none()
-                                            && quota_failover_request.is_none(),
-                                    )
-                                    .await
-                                {
+                                let finalization = if reruns_message {
+                                    delivery_service
+                                        .requeue_completed_run_for_retry_cas(
+                                            &db.pool,
+                                            run_id,
+                                            session_agent_id,
+                                            delivery.revision,
+                                        )
+                                        .await
+                                } else {
+                                    delivery_service
+                                        .finalize_completed_run_cas(
+                                            &db.pool,
+                                            run_id,
+                                            session_agent_id,
+                                            delivery.revision,
+                                            true,
+                                        )
+                                        .await
+                                };
+                                match finalization {
                                     Ok(finalization) => (finalization.applied, finalization.next),
                                     Err(err) => {
                                         tracing::warn!(
