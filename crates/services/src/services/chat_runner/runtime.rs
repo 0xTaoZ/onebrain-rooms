@@ -783,6 +783,7 @@ impl ChatRunner {
             if line.is_empty() {
                 continue;
             }
+            crate::services::quota::observe_agent_stdout_line(&line);
             if let Some(usage) = Self::parse_token_usage_from_stdout_line(&line) {
                 *last_token_usage = Some(usage);
             }
@@ -797,6 +798,9 @@ impl ChatRunner {
             return;
         }
         let line = stdout_line_buffer.trim_end_matches(['\n', '\r']);
+        if !line.is_empty() {
+            crate::services::quota::observe_agent_stdout_line(line);
+        }
         if !line.is_empty()
             && let Some(usage) = Self::parse_token_usage_from_stdout_line(line)
         {
@@ -2416,6 +2420,11 @@ impl ChatRunner {
                         let effective_runner_key = crate::services::model_choice::runner_key(
                             failover_ctx.effective_runner,
                         );
+                        if failover_ctx.effective_runner
+                            == executors::executors::BaseCodingAgent::Antigravity
+                        {
+                            crate::services::quota::mark_agy_usage_stale();
+                        }
                         if matches!(completion_status, RunCompletionStatus::Succeeded) {
                             let tokens = i64::from(token_usage.total_tokens);
                             let _ = db::models::runtime_quota_state::RuntimeQuotaState::record_success_usage(
