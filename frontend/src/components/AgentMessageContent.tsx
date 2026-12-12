@@ -7,6 +7,7 @@ import { AgentMarkdown } from "@/components/AgentMarkdown";
 import { AgentRunStatusPill } from "@/components/AgentRunStatusPill";
 import { WorkflowCard } from "@/components/workflow/WorkflowCard";
 import { chatRunsApi } from "@/lib/api";
+import { clearLiveReply, useLiveReplyText } from "@/lib/liveReplyStore";
 import {
   streamingStructuredReplyFromLines,
   streamingStructuredReplyText,
@@ -91,7 +92,7 @@ export const AgentMessageContent: React.FC<AgentMessageContentProps> = ({
   // message text stays empty until the run ends). A structured reply is the
   // JSON protocol, so read its send text out of those lines and show it as
   // the reply body instead of printing the raw JSON in the activity panel.
-  const streamingReplyText = useMemo(() => {
+  const lineReplyText = useMemo(() => {
     if (!isRunning) return null;
     return streamingStructuredReplyFromLines(
       activity.lines
@@ -99,6 +100,18 @@ export const AgentMessageContent: React.FC<AgentMessageContentProps> = ({
         .map((line) => line.content),
     );
   }, [activity.lines, isRunning]);
+  // The server also streams the text word by word; prefer it while it is
+  // ahead of the lines, which only arrive once a line ends.
+  const liveReplyText = useLiveReplyText(message.runId, isRunning);
+  const streamingReplyText =
+    liveReplyText !== null &&
+    liveReplyText.length >= (lineReplyText?.length ?? 0)
+      ? liveReplyText
+      : lineReplyText;
+  const runIdForCleanup = message.runId;
+  useEffect(() => {
+    if (!isRunning && runIdForCleanup) clearLiveReply(runIdForCleanup);
+  }, [isRunning, runIdForCleanup]);
   const visibleActivityLines = useMemo(
     () =>
       isRunning && streamingReplyText === null

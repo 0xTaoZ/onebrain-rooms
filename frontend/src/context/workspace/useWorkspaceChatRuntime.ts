@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { applyAgentDelta, isAgentDeltaEvent } from '@/lib/liveReplyStore';
 import type {
   BackendChatMessage,
   ChatRuntimeDelta,
@@ -383,6 +384,13 @@ export const useWorkspaceChatRuntime = (options: ChatRuntimeOptions) => {
 
       if (parsed.type === 'runtime_delta' && parsed.session_id === sid) {
         applyChatRuntimeDelta(parsed as unknown as ChatRuntimeDelta);
+        return;
+      }
+
+      // Word-by-word reply text for the run's card; kept out of the messages.
+      const streamed = parsed as { type: string; session_id?: string };
+      if (isAgentDeltaEvent(streamed)) {
+        if (streamed.session_id === sid) applyAgentDelta(streamed);
         return;
       }
 
