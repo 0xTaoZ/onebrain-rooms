@@ -16,6 +16,8 @@ const markup = renderToStaticMarkup(<AgentMarkdown content={'用 `brain.rs` 修�
 assert.match(markup, /text-\[var\(--ink-body,var\(--ink\)\)\]/);
 assert.doesNotMatch(markup, /text-\[var\(--ink-muted\)\][^"]*select-text/);
 assert.match(markup, /\[text-autospace:normal\]/);
+// Adjacent full-width punctuation does not stack two half-width gaps.
+assert.match(markup, /\[text-spacing-trim:normal\]/);
 const code = markup.match(/<code class="([^"]*)"/)?.[1] ?? '';
 assert.doesNotMatch(code, /\bborder\b/);
 assert.match(code, /font-normal/);
