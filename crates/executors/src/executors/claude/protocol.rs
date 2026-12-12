@@ -268,8 +268,14 @@ impl ProtocolPeer {
 /// the reply, and taking it as the end of the run drops the prompt (and the
 /// next resume does the same again).
 fn is_background_turn_result(result: &serde_json::Value) -> bool {
-    result
-        .pointer("/origin/kind")
+    is_background_origin(result.get("origin"))
+}
+
+/// Whether a result's `origin` marks a turn Claude ran for background task
+/// notifications rather than for the prompt.
+pub(crate) fn is_background_origin(origin: Option<&serde_json::Value>) -> bool {
+    origin
+        .and_then(|origin| origin.get("kind"))
         .and_then(serde_json::Value::as_str)
         .is_some_and(|kind| kind == "task-notification")
 }
