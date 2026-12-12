@@ -18,7 +18,7 @@ import React, {
 import { useWorkspace } from "@/context/WorkspaceContext";
 import {
   applyChatClear,
-  chatClearPoint,
+  nextChatClearPoint,
   useChatClearedAt,
 } from "@/context/workspace/chatScreenClear";
 import { hideRecoveredRetryNotices } from "@/lib/protocolRetryNotices";
@@ -344,14 +344,14 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
           ),
     [focusedRoundId, messages, memberFilteredMessages, chatClearedAt],
   );
+  const chatClearNext = useMemo(
+    () => nextChatClearPoint(messages, chatClearedAt),
+    [messages, chatClearedAt],
+  );
   const toggleChatScreenClear = useCallback(() => {
-    if (chatClearedAt) {
-      setChatClearedAt(null);
-      return;
-    }
-    const point = chatClearPoint(messages);
-    if (point) setChatClearedAt(point);
-  }, [chatClearedAt, messages, setChatClearedAt]);
+    if (chatClearNext.kind === "clear") setChatClearedAt(chatClearNext.point);
+    else if (chatClearNext.kind === "restore") setChatClearedAt(null);
+  }, [chatClearNext, setChatClearedAt]);
   const compareGroupsBySourceId = useMemo(
     () => buildCompareReplyGroups(displayedMessages),
     [displayedMessages],
@@ -1800,7 +1800,7 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
           </div>
         </div>
       )}
-      {theme === "paper" && <PaperChatHeader filesAvailable={canFitRelatedFiles} filesOpen={isRelatedFilesOpen} onToggleFiles={() => setIsRelatedFilesOpen(value => !value)} screenCleared={Boolean(chatClearedAt)} onToggleScreenClear={toggleChatScreenClear} onToggleOverview={sessionsAsync.source === "api" ? () => setOverviewOpen(value => !value) : undefined} />}
+      {theme === "paper" && <PaperChatHeader filesAvailable={canFitRelatedFiles} filesOpen={isRelatedFilesOpen} onToggleFiles={() => setIsRelatedFilesOpen(value => !value)} screenCleared={chatClearNext.kind === "restore"} onToggleScreenClear={toggleChatScreenClear} onToggleOverview={sessionsAsync.source === "api" ? () => setOverviewOpen(value => !value) : undefined} />}
       <div
         data-paper-chat-grid={theme === "paper" ? "true" : undefined}
         style={

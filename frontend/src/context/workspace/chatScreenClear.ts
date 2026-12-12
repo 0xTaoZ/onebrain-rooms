@@ -89,6 +89,24 @@ export const applyChatClear = <M extends ClearableMessage>(
   return { visible, hiddenCount: messages.length - visible.length };
 };
 
+/**
+ * What the clear button does now: clear up to the newest finished message
+ * when something newer than the last clear point is on screen, otherwise
+ * bring the hidden messages back. So a chat can be cleared again and again.
+ */
+export const nextChatClearPoint = (
+  messages: readonly ClearableMessage[],
+  clearedAt: string | null,
+): { kind: 'clear'; point: string } | { kind: 'restore' } | { kind: 'none' } => {
+  const point = chatClearPoint(messages);
+  const pointTime = timeOf(point ?? undefined);
+  const clearedTime = timeOf(clearedAt ?? undefined);
+  if (point && pointTime !== null && (clearedTime === null || pointTime > clearedTime)) {
+    return { kind: 'clear', point };
+  }
+  return clearedAt ? { kind: 'restore' } : { kind: 'none' };
+};
+
 /** The clear point for a session, kept in step across components. */
 export const useChatClearedAt = (sessionId: string | null | undefined) => {
   const clearedAt = useSyncExternalStore(

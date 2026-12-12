@@ -12,6 +12,7 @@ const {
   applyChatClear,
   chatClearPoint,
   getChatClearedAt,
+  nextChatClearPoint,
   setChatClearedAt,
 } = await import('./chatScreenClear');
 
@@ -49,6 +50,16 @@ assert.deepEqual(
   applyChatClear<Msg>([{ id: 'c', createdAt: at(3) }], at(2)).visible.map((m) => m.id),
   ['c'],
 );
+
+// After a clear, newer finished messages can be cleared again; with nothing
+// newer the button brings the hidden ones back.
+assert.deepEqual(nextChatClearPoint(messages, null), { kind: 'clear', point: at(2) });
+assert.deepEqual(nextChatClearPoint(messages, at(2)), { kind: 'restore' });
+assert.deepEqual(
+  nextChatClearPoint([...messages, { id: 'e', createdAt: at(5) }], at(2)),
+  { kind: 'clear', point: at(5) },
+);
+assert.deepEqual(nextChatClearPoint([], null), { kind: 'none' });
 
 // Kept per session; restoring removes it.
 setChatClearedAt('s1', at(2));
