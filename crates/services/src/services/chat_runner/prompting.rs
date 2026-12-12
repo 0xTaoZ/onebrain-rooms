@@ -2608,8 +2608,13 @@ impl ChatRunner {
             };
         // In an independent round, the other members' work stays out of the
         // new-messages list and the handoff brief.
-        let blind =
-            super::blind_review::blind_review_scope(&messages, source_message, session_agent.id);
+        let blind = self
+            .load_blind_review_scope(source_message, session_agent.id)
+            .await
+            .unwrap_or_else(|err| {
+                tracing::warn!(error = %err, "continuation context: failed to load blind scope");
+                None
+            });
         if let Some(blind) = &blind {
             messages.retain(|message| !blind.hides_message(message));
             context.independent = true;

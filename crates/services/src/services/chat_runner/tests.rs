@@ -6918,7 +6918,7 @@ async fn independent_round_snapshots_hide_other_members_work_on_every_entry_path
         ("retry", retry),
         ("failover", failover),
     ] {
-        let scope = super::blind_review::blind_review_scope(&messages, &input, me)
+        let scope = super::blind_review::blind_review_scope(&messages, &[], &input, me)
             .unwrap_or_else(|| panic!("{label}: independent"));
         let snapshot = runner
             .build_context_snapshot(session_id, workspace_path, Some(&scope))
@@ -6943,6 +6943,6 @@ async fn independent_round_snapshots_hide_other_members_work_on_every_entry_path
     }
 
     // An ordinary message sees everything.
-    assert!(super::blind_review::blind_review_scope(&messages, &by_id(earlier), me).is_none());
+    assert!(super::blind_review::blind_review_scope(&messages, &[], &by_id(earlier), me).is_none());
     let _ = tokio::fs::remove_dir_all(blackboard.parent().unwrap().parent().unwrap()).await;
 }

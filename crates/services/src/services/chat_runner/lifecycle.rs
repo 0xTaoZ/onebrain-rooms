@@ -2650,18 +2650,10 @@ impl ChatRunner {
             let live_spool_path =
                 Self::workspace_live_spool_path(PathBuf::from(&workspace_path).as_path(), run_id);
 
-            let blind_review =
-                if crate::services::chat_runner::blind_review::may_be_independent(source_message) {
-                    let messages =
-                        ChatMessage::find_by_session_id(&self.db.pool, session_id, None).await?;
-                    crate::services::chat_runner::blind_review::blind_review_scope(
-                        &messages,
-                        source_message,
-                        session_agent_id,
-                    )
-                } else {
-                    None
-                };
+            let blind_review = self
+                .load_blind_review_scope(source_message, session_agent_id)
+                .await
+                .map_err(ChatRunnerError::from)?;
             let context_snapshot = self
                 .build_context_snapshot(session_id, &workspace_path, blind_review.as_ref())
                 .await?;

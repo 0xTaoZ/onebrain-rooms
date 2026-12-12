@@ -3,14 +3,15 @@
 //! the other members produced in that round, so later answers do not just
 //! echo earlier ones. Everything from before the round stays visible.
 //!
-//! The round runs from the independent message until the user's next
-//! message. Within it, anything another member wrote (replies, shared
-//! records, work records, work items) is hidden, whichever run wrote it:
-//! the first attempt, a protocol retry or a quota failover. Deciding by
-//! member and time, rather than by run ids collected from finished replies,
-//! also covers what a member records before its reply is saved.
+//! Another member's output (replies, shared records, work records, work
+//! items) is hidden when it belongs to the round: its run answered the
+//! independent message, a protocol retry of it or a quota-failover notice
+//! standing for it. A run is tied to its input through its delivery or its
+//! saved reply. Output whose run cannot be tied yet (say a record written
+//! before the reply is saved, by a run without a delivery) falls back to
+//! time: written between the independent message and the user's next one.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
 use db::models::{
@@ -25,8 +26,13 @@ pub(crate) struct BlindReviewScope {
     own_session_agent_id: Uuid,
     start: DateTime<Utc>,
     end: Option<DateTime<Utc>>,
-    /// The user's message and the retry/failover stand-ins for it.
+    /// The user's message and every retry/failover stand-in for it, from
+    /// any member.
     round_message_ids: HashSet<Uuid>,
+    /// Messages known to belong to some other round.
+    other_message_ids: HashSet<Uuid>,
+    /// Runs tied to an input: whether that input is in this round.
+    run_in_round: HashMap<Uuid, bool>,
 }
 
 fn meta_uuid(meta: &serde_json::Value, path: &[&str]) -> Option<Uuid> {
@@ -78,15 +84,52 @@ pub(crate) fn may_be_independent(source: &ChatMessage) -> bool {
 }
 
 /// The scope for `own_session_agent_id` answering `source`, or `None` when
-/// `source` does not belong to an independent round.
+/// `source` does not belong to an independent round. `run_inputs` pairs a
+/// run with the message it was delivered for.
 pub(crate) fn blind_review_scope(
     messages: &[ChatMessage],
+    run_inputs: &[(Uuid, Uuid)],
     source: &ChatMessage,
     own_session_agent_id: Uuid,
 ) -> Option<BlindReviewScope> {
-    let (root, round_message_ids) = round_root(messages, source)?;
+    let (root, chain) = round_root(messages, source)?;
     if !is_independent_user_message(root) {
         return None;
+    }
+    let root_id = root.id;
+    let mut round_message_ids = chain;
+    let mut other_message_ids = HashSet::new();
+    for message in messages {
+        match round_root(messages, message) {
+            Some((found, _)) if found.id == root_id => {
+                round_message_ids.insert(message.id);
+            }
+            Some(_) => {
+                other_message_ids.insert(message.id);
+            }
+            None => {}
+        }
+    }
+    let in_round = |message_id: Uuid| -> Option<bool> {
+        if round_message_ids.contains(&message_id) {
+            Some(true)
+        } else if other_message_ids.contains(&message_id) {
+            Some(false)
+        } else {
+            None
+        }
+    };
+    let mut run_in_round = HashMap::new();
+    let replies = messages.iter().filter_map(|message| {
+        Some((
+            meta_uuid(&message.meta.0, &["run_id"])?,
+            meta_uuid(&message.meta.0, &["source_message_id"])?,
+        ))
+    });
+    for (run_id, input_id) in run_inputs.iter().copied().chain(replies) {
+        if let Some(belongs) = in_round(input_id) {
+            run_in_round.insert(run_id, belongs);
+        }
     }
     let end = messages
         .iter()
@@ -100,7 +143,37 @@ pub(crate) fn blind_review_scope(
         start: root.created_at,
         end,
         round_message_ids,
+        other_message_ids,
+        run_in_round,
     })
+}
+
+impl super::ChatRunner {
+    /// Load what [`blind_review_scope`] needs for this session and build it.
+    pub(crate) async fn load_blind_review_scope(
+        &self,
+        source: &ChatMessage,
+        own_session_agent_id: Uuid,
+    ) -> Result<Option<BlindReviewScope>, sqlx::Error> {
+        if !may_be_independent(source) {
+            return Ok(None);
+        }
+        let messages =
+            ChatMessage::find_by_session_id(&self.db.pool, source.session_id, None).await?;
+        let run_inputs = sqlx::query_as::<_, (Uuid, Uuid)>(
+            "SELECT run_id, chat_message_id FROM chat_message_queue \
+             WHERE session_id = ?1 AND run_id IS NOT NULL",
+        )
+        .bind(source.session_id)
+        .fetch_all(&self.db.pool)
+        .await?;
+        Ok(blind_review_scope(
+            &messages,
+            &run_inputs,
+            source,
+            own_session_agent_id,
+        ))
+    }
 }
 
 impl BlindReviewScope {
@@ -119,13 +192,41 @@ impl BlindReviewScope {
         let sender = message
             .sender_session_agent_id
             .or_else(|| meta_uuid(&message.meta.0, &["session_agent_id"]));
-        let answers_round = meta_uuid(&message.meta.0, &["source_message_id"])
-            .is_some_and(|id| self.round_message_ids.contains(&id));
-        self.other_member(sender) && (answers_round || self.in_round(message.created_at))
+        if !self.other_member(sender) {
+            return false;
+        }
+        let input = meta_uuid(&message.meta.0, &["source_message_id"]);
+        match input {
+            Some(id) if self.round_message_ids.contains(&id) => true,
+            Some(id) if self.other_message_ids.contains(&id) => false,
+            _ => meta_uuid(&message.meta.0, &["run_id"])
+                .and_then(|run| self.run_in_round.get(&run).copied())
+                .unwrap_or_else(|| self.in_round(message.created_at)),
+        }
+    }
+
+    /// Output of a run: by the round its run belongs to, else by time.
+    fn hides_output(
+        &self,
+        writer: Option<Uuid>,
+        run_id: Option<Uuid>,
+        at: Option<DateTime<Utc>>,
+    ) -> bool {
+        if !self.other_member(writer) {
+            return false;
+        }
+        match run_id.and_then(|run| self.run_in_round.get(&run).copied()) {
+            Some(belongs) => belongs,
+            None => at.is_some_and(|at| self.in_round(at)),
+        }
     }
 
     pub(crate) fn hides_work_item(&self, item: &ChatWorkItem) -> bool {
-        self.other_member(Some(item.session_agent_id)) && self.in_round(item.created_at)
+        self.hides_output(
+            Some(item.session_agent_id),
+            Some(item.run_id),
+            Some(item.created_at),
+        )
     }
 
     /// A shared-blackboard or work-record line, by its writer and time.
@@ -136,7 +237,7 @@ impl BlindReviewScope {
             .and_then(serde_json::Value::as_str)
             .and_then(|at| DateTime::parse_from_rfc3339(at).ok())
             .map(|at| at.with_timezone(&Utc));
-        self.other_member(writer) && at.is_some_and(|at| self.in_round(at))
+        self.hides_output(writer, meta_uuid(entry, &["run_id"]), at)
     }
 
     pub(crate) fn filter_records_jsonl(&self, contents: &str) -> String {
@@ -276,14 +377,14 @@ mod tests {
     #[test]
     fn hides_only_other_members_work_inside_the_round() {
         let r = round();
-        let scope = blind_review_scope(&r.messages, &r.source, r.me).expect("independent");
+        let scope = blind_review_scope(&r.messages, &[], &r.source, r.me).expect("independent");
         assert!(scope.hides_message(&r.theirs));
         assert!(!scope.hides_message(&r.mine));
         assert!(!scope.hides_message(&r.their_earlier));
         assert!(!scope.hides_message(&r.their_later));
         assert!(!scope.hides_message(&r.source));
-        assert!(blind_review_scope(&r.messages, &r.earlier, r.me).is_none());
-        assert!(blind_review_scope(&r.messages, &r.later, r.me).is_none());
+        assert!(blind_review_scope(&r.messages, &[], &r.earlier, r.me).is_none());
+        assert!(blind_review_scope(&r.messages, &[], &r.later, r.me).is_none());
     }
 
     #[test]
@@ -293,7 +394,7 @@ mod tests {
         let mut retry = r.source.clone();
         retry.sender_type = ChatSenderType::System;
         retry.meta = sqlx::types::Json(json!({"protocol_retry": {"attempt": 1}}));
-        let scope = blind_review_scope(&r.messages, &retry, r.me).expect("retry");
+        let scope = blind_review_scope(&r.messages, &[], &retry, r.me).expect("retry");
         assert!(scope.hides_message(&r.theirs));
 
         // A failover input is a new notice that names the original.
@@ -305,19 +406,19 @@ mod tests {
         );
         let mut messages = r.messages.clone();
         messages.push(notice.clone());
-        let scope = blind_review_scope(&messages, &notice, r.me).expect("failover");
+        let scope = blind_review_scope(&messages, &[], &notice, r.me).expect("failover");
         assert!(scope.hides_message(&r.theirs));
 
         // And a retry of that failover input.
         let mut retry_of_notice = notice.clone();
         retry_of_notice.meta = sqlx::types::Json(json!({"protocol_retry": {"attempt": 1}}));
-        assert!(blind_review_scope(&messages, &retry_of_notice, r.me).is_some());
+        assert!(blind_review_scope(&messages, &[], &retry_of_notice, r.me).is_some());
     }
 
     #[test]
     fn records_and_work_items_are_hidden_by_writer_and_time() {
         let r = round();
-        let scope = blind_review_scope(&r.messages, &r.source, r.me).expect("independent");
+        let scope = blind_review_scope(&r.messages, &[], &r.source, r.me).expect("independent");
         let in_round = (r.source.created_at + Duration::seconds(30)).to_rfc3339();
         let before = r.their_earlier.created_at.to_rfc3339();
         let contents = format!(
@@ -346,6 +447,64 @@ mod tests {
         assert!(scope.hides_work_item(&item(r.other, now)));
         assert!(!scope.hides_work_item(&item(r.me, now)));
         assert!(!scope.hides_work_item(&item(r.other, r.their_earlier.created_at)));
+    }
+
+    #[test]
+    fn work_finished_after_the_next_question_still_belongs_to_its_round() {
+        let r = round();
+        // The other member's Q1 run ends after the user's next message: its
+        // reply, work item and record are all written then.
+        let q1_run = Uuid::new_v4();
+        let q2_run = Uuid::new_v4();
+        let after_q2 = r.later.created_at + Duration::minutes(1);
+        let late_reply = message(
+            ChatSenderType::Agent,
+            Some(r.other),
+            json!({"source_message_id": r.source.id, "run_id": q1_run}),
+            after_q2,
+        );
+        // A failover notice from the other member's side of this round.
+        let their_notice = message(
+            ChatSenderType::System,
+            None,
+            json!({"quota_failover": {"original_message_id": r.source.id}}),
+            r.source.created_at + Duration::minutes(1),
+        );
+        let after_failover = message(
+            ChatSenderType::Agent,
+            Some(r.other),
+            json!({"source_message_id": their_notice.id}),
+            after_q2,
+        );
+        let mut messages = r.messages.clone();
+        messages.extend([
+            late_reply.clone(),
+            their_notice.clone(),
+            after_failover.clone(),
+        ]);
+        let run_inputs = [(q2_run, r.later.id)];
+        let scope =
+            blind_review_scope(&messages, &run_inputs, &r.source, r.me).expect("independent");
+
+        assert!(scope.hides_message(&late_reply));
+        assert!(scope.hides_message(&after_failover));
+        assert!(!scope.hides_message(&r.their_later));
+
+        let item = |run_id| ChatWorkItem {
+            id: Uuid::new_v4(),
+            session_id: Uuid::nil(),
+            run_id,
+            session_agent_id: r.other,
+            agent_id: Uuid::new_v4(),
+            item_type: ChatWorkItemType::Conclusion,
+            content: String::new(),
+            created_at: after_q2,
+        };
+        assert!(scope.hides_work_item(&item(q1_run)));
+        assert!(!scope.hides_work_item(&item(q2_run)));
+        let record = |run_id: Uuid| json!({"session_agent_id": r.other, "run_id": run_id, "created_at": after_q2.to_rfc3339()});
+        assert!(scope.hides_record(&record(q1_run)));
+        assert!(!scope.hides_record(&record(q2_run)));
     }
 
     #[test]
