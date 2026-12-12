@@ -2662,32 +2662,34 @@ impl ChatRunner {
                         let delivery_service = QueuedMessageService::new();
                         let current_delivery =
                             delivery_service.find_by_run_id(&db.pool, run_id).await;
-                        // A retry or failover runs the same message again, so its
-                        // delivery is requeued rather than completed.
-                        let reruns_message =
-                            protocol_retry_request.is_some() || quota_failover_request.is_some();
+                        let finalization_mode = delivery_finalization(
+                            protocol_retry_request.is_some(),
+                            quota_failover_request.is_some(),
+                        );
                         let (finalization_applied, next_queued_entry) = match current_delivery {
                             Ok(Some(delivery)) if final_state == ChatSessionAgentState::Idle => {
-                                let finalization = if reruns_message {
-                                    delivery_service
-                                        .requeue_completed_run_for_retry_cas(
-                                            &db.pool,
-                                            run_id,
-                                            session_agent_id,
-                                            delivery.revision,
-                                        )
-                                        .await
-                                } else {
-                                    delivery_service
-                                        .finalize_completed_run_cas(
-                                            &db.pool,
-                                            run_id,
-                                            session_agent_id,
-                                            delivery.revision,
-                                            true,
-                                        )
-                                        .await
-                                };
+                                let finalization =
+                                    if finalization_mode == DeliveryFinalization::RequeueForRetry {
+                                        delivery_service
+                                            .requeue_completed_run_for_retry_cas(
+                                                &db.pool,
+                                                run_id,
+                                                session_agent_id,
+                                                delivery.revision,
+                                            )
+                                            .await
+                                    } else {
+                                        delivery_service
+                                            .finalize_completed_run_cas(
+                                                &db.pool,
+                                                run_id,
+                                                session_agent_id,
+                                                delivery.revision,
+                                                finalization_mode
+                                                    == DeliveryFinalization::CompleteAndClaimNext,
+                                            )
+                                            .await
+                                    };
                                 match finalization {
                                     Ok(finalization) => (finalization.applied, finalization.next),
                                     Err(err) => {
@@ -4606,5 +4608,33 @@ mod tests {
         assert_eq!(state.assistant_update_count, 2);
         assert_eq!(state.error_content, "newer error");
         assert_eq!(state.error_update_count, 2);
+    }
+}
+
+/// What a finished run does with its delivery.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum DeliveryFinalization {
+    /// Done; the member's next queued message may start.
+    CompleteAndClaimNext,
+    /// Done, but a quota failover runs next, so queued messages wait for it.
+    CompleteAndHold,
+    /// Back to queued: a protocol retry runs the same message again and must
+    /// find its delivery open, or the ledger drops the retry as handled.
+    RequeueForRetry,
+}
+
+/// A protocol retry reruns the source message itself. A quota failover runs a
+/// new notice message with its own delivery, so the original is completed:
+/// requeued, it would run a second time on the agent that is out of quota.
+pub(super) fn delivery_finalization(
+    protocol_retry: bool,
+    quota_failover: bool,
+) -> DeliveryFinalization {
+    if protocol_retry {
+        DeliveryFinalization::RequeueForRetry
+    } else if quota_failover {
+        DeliveryFinalization::CompleteAndHold
+    } else {
+        DeliveryFinalization::CompleteAndClaimNext
     }
 }

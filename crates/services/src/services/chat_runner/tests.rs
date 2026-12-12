@@ -6598,3 +6598,22 @@ async fn quota_failover_learns_limit_and_picks_healthy_fallback_from_db() {
     assert_eq!(decoded.runner_type, BaseCodingAgent::Codex);
     assert_eq!(decoded.thinking_effort.as_deref(), Some("high"));
 }
+
+#[test]
+fn only_a_protocol_retry_reopens_the_source_delivery() {
+    use super::runtime::{DeliveryFinalization, delivery_finalization};
+    assert_eq!(
+        delivery_finalization(true, false),
+        DeliveryFinalization::RequeueForRetry
+    );
+    // A failover dispatches a new notice message; reopening the original
+    // would run it again on the agent that ran out of quota.
+    assert_eq!(
+        delivery_finalization(false, true),
+        DeliveryFinalization::CompleteAndHold
+    );
+    assert_eq!(
+        delivery_finalization(false, false),
+        DeliveryFinalization::CompleteAndClaimNext
+    );
+}
