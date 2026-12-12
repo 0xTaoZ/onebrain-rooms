@@ -21,6 +21,8 @@ import {
 import { hideRecoveredRetryNotices } from "@/lib/protocolRetryNotices";
 import { countUnseen, finishedReplyIds } from "@/lib/unseenReplies";
 import { messagesWithReplies, roundMessages } from "@/lib/roundFocus";
+import { buildMarkdownDraft } from "@/lib/markdownDraft";
+import { copyPlainText } from "@/lib/clipboard";
 import { useAppScale } from "@/context/AppScaleContext";
 import {
   Plus,
@@ -40,6 +42,7 @@ import {
   Columns2,
   Brain,
   ArrowDown,
+  FilePlus,
   Focus,
   Forward,
 } from "lucide-react";
@@ -424,6 +427,31 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
     },
     [messages, showToast, t],
   );
+  // "Collect into a Markdown draft": pick replies, preview and edit the
+  // Markdown, then copy it or put it in the composer for a member to save.
+  const [draftPickIds, setDraftPickIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [markdownDraftText, setMarkdownDraftText] = useState<string | null>(
+    null,
+  );
+  const toggleDraftPick = useCallback((messageId: string) => {
+    setDraftPickIds((current) => {
+      const next = new Set(current);
+      if (next.has(messageId)) next.delete(messageId);
+      else next.add(messageId);
+      return next;
+    });
+  }, []);
+  const openMarkdownDraft = useCallback(() => {
+    setMarkdownDraftText(
+      buildMarkdownDraft(messages, draftPickIds, {
+        title: t("draft.title"),
+        question: t("draft.question"),
+      }),
+    );
+  }, [draftPickIds, messages, t]);
+  const closeMarkdownDraft = useCallback(() => setMarkdownDraftText(null), []);
   const workflowCardMessageIds = useMemo(
     () =>
       messages
@@ -1001,6 +1029,8 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
     setForwardMenuMessageId(null);
     setFocusedRoundId(null);
     roundReturnRef.current = null;
+    setDraftPickIds(new Set());
+    setMarkdownDraftText(null);
     setSelectedSidebarMemberId(null);
     setStoppingSessionAgentIds({});
   }, [activeSessionId]);
@@ -2307,6 +2337,27 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
                         )}
                       </div>
                     )}
+                    {!msg.isAgentRunning && (
+                      <button
+                        type="button"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          toggleDraftPick(msg.id);
+                        }}
+                        className={`flex h-6 w-6 items-center justify-center rounded-sm transition hover:bg-[var(--surface-2)] ${
+                          draftPickIds.has(msg.id)
+                            ? "text-[var(--primary)]"
+                            : "text-[var(--ink-tertiary)] hover:text-[var(--ink-subtle)]"
+                        }`}
+                        title={t(
+                          draftPickIds.has(msg.id) ? "draft.unpick" : "draft.pick",
+                        )}
+                        aria-label={t("draft.pick")}
+                        aria-pressed={draftPickIds.has(msg.id)}
+                      >
+                        <FilePlus className="h-3 w-3" />
+                      </button>
+                    )}
                     {!msg.isAgentRunning && sessionsAsync.source === "api" && (
                       <button
                         type="button"
@@ -2364,6 +2415,77 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
             ))}
             <div ref={chatEndRef} />
           </ScrollArea>
+          {draftPickIds.size > 0 && markdownDraftText === null && (
+            <div className="paper-draft-bar absolute bottom-3 right-3 z-10 flex items-center gap-2 rounded-full border border-[var(--line)] bg-[var(--surface,var(--paper))] px-3 py-1.5 text-[12px] text-[var(--ink)] shadow-md">
+              <FilePlus className="h-3.5 w-3.5 text-[var(--primary)]" />
+              <span>{t("draft.picked", { count: draftPickIds.size })}</span>
+              <button
+                type="button"
+                className="rounded px-1.5 py-0.5 text-[var(--primary)] hover:bg-[var(--surface-2)]"
+                onClick={openMarkdownDraft}
+              >
+                {t("draft.preview")}
+              </button>
+              <button
+                type="button"
+                className="rounded px-1.5 py-0.5 text-[var(--ink-tertiary)] hover:bg-[var(--surface-2)]"
+                onClick={() => setDraftPickIds(new Set())}
+              >
+                {t("draft.clear")}
+              </button>
+            </div>
+          )}
+          {markdownDraftText !== null && (
+            <div className="paper-draft-preview absolute inset-x-3 bottom-3 top-12 z-20 flex flex-col gap-2 rounded-lg border border-[var(--hairline-strong)] bg-[var(--surface,var(--paper))] p-3 shadow-lg">
+              <div className="flex items-center gap-2 text-[12px] font-semibold text-[var(--ink)]">
+                <FilePlus className="h-3.5 w-3.5" />
+                <span className="flex-1">{t("draft.previewTitle", { count: draftPickIds.size })}</span>
+                <button
+                  type="button"
+                  className="flex h-6 w-6 items-center justify-center rounded text-[var(--ink-tertiary)] hover:bg-[var(--surface-2)]"
+                  onClick={closeMarkdownDraft}
+                  aria-label={t("draft.close")}
+                  title={t("draft.close")}
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <textarea
+                className="min-h-0 flex-1 resize-none rounded-md border border-[var(--hairline)] bg-[var(--surface-1)] p-2 font-mono text-[12px] leading-relaxed text-[var(--ink)] outline-none focus:border-[var(--primary)]"
+                value={markdownDraftText}
+                onChange={(event) => setMarkdownDraftText(event.target.value)}
+                spellCheck={false}
+              />
+              <div className="flex items-center justify-end gap-2 text-[12px]">
+                <button
+                  type="button"
+                  className="ui-btn"
+                  onClick={() => {
+                    void copyPlainText(markdownDraftText).then((ok) =>
+                      showToast(t(ok ? "draft.copied" : "message.copyFailed")),
+                    );
+                  }}
+                >
+                  {t("draft.copy")}
+                </button>
+                <button
+                  type="button"
+                  className="ui-btn ui-btn-primary"
+                  onClick={() => {
+                    const text = markdownDraftText;
+                    setComposerPrefill((current) => ({
+                      key: (current?.key ?? 0) + 1,
+                      text: `${t("draft.composerLead")}\n\n${text}\n`,
+                    }));
+                    setMarkdownDraftText(null);
+                    setDraftPickIds(new Set());
+                  }}
+                >
+                  {t("draft.toComposer")}
+                </button>
+              </div>
+            </div>
+          )}
           {unseenReplyCount > 0 && (
             <button
               type="button"

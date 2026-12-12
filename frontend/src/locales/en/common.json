@@ -499,5 +499,18 @@
   "snippet.none": "No matching template",
   "snippet.delete": "Delete template",
   "snippet.saveHint": "Save one: /save name text",
-  "snippet.saved": "Saved template /{name}"
+  "snippet.saved": "Saved template /{name}",
+  "draft.title": "Collected replies",
+  "draft.question": "Question: ",
+  "draft.pick": "Add to Markdown draft",
+  "draft.unpick": "Remove from draft",
+  "draft.picked": "{count} picked",
+  "draft.preview": "Preview",
+  "draft.clear": "Clear",
+  "draft.previewTitle": "Markdown draft · {count} replies",
+  "draft.close": "Close",
+  "draft.copy": "Copy",
+  "draft.copied": "Copied the Markdown",
+  "draft.toComposer": "Put in the input box",
+  "draft.composerLead": "Please save the following into an md file:"
 }

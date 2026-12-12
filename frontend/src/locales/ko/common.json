@@ -499,5 +499,18 @@
   "snippet.none": "일치하는 템플릿이 없습니다",
   "snippet.delete": "템플릿 삭제",
   "snippet.saveHint": "추가: /save 이름 내용",
-  "snippet.saved": "템플릿 /{name} 저장됨"
+  "snippet.saved": "템플릿 /{name} 저장됨",
+  "draft.title": "정리한 답글",
+  "draft.question": "질문: ",
+  "draft.pick": "Markdown 초안에 추가",
+  "draft.unpick": "초안에서 제거",
+  "draft.picked": "{count}개 선택",
+  "draft.preview": "미리보기",
+  "draft.clear": "지우기",
+  "draft.previewTitle": "Markdown 초안 · 답글 {count}개",
+  "draft.close": "닫기",
+  "draft.copy": "복사",
+  "draft.copied": "Markdown을 복사했습니다",
+  "draft.toComposer": "입력창에 넣기",
+  "draft.composerLead": "아래 내용을 md에 저장해 주세요:"
 }

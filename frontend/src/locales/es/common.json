@@ -499,5 +499,18 @@
   "snippet.none": "Ninguna plantilla coincide",
   "snippet.delete": "Eliminar plantilla",
   "snippet.saveHint": "Añadir: /save nombre texto",
-  "snippet.saved": "Plantilla /{name} guardada"
+  "snippet.saved": "Plantilla /{name} guardada",
+  "draft.title": "Respuestas reunidas",
+  "draft.question": "Pregunta: ",
+  "draft.pick": "Añadir al borrador Markdown",
+  "draft.unpick": "Quitar del borrador",
+  "draft.picked": "{count} elegidas",
+  "draft.preview": "Vista previa",
+  "draft.clear": "Borrar",
+  "draft.previewTitle": "Borrador Markdown · {count} respuestas",
+  "draft.close": "Cerrar",
+  "draft.copy": "Copiar",
+  "draft.copied": "Markdown copiado",
+  "draft.toComposer": "Poner en la entrada",
+  "draft.composerLead": "Guarda lo siguiente en un archivo md:"
 }

@@ -499,5 +499,18 @@
   "snippet.none": "一致するテンプレートはありません",
   "snippet.delete": "テンプレートを削除",
   "snippet.saveHint": "追加：/save 名前 内容",
-  "snippet.saved": "テンプレート /{name} を保存しました"
+  "snippet.saved": "テンプレート /{name} を保存しました",
+  "draft.title": "まとめた返信",
+  "draft.question": "質問：",
+  "draft.pick": "Markdown 下書きに追加",
+  "draft.unpick": "下書きから外す",
+  "draft.picked": "{count} 件選択",
+  "draft.preview": "プレビュー",
+  "draft.clear": "クリア",
+  "draft.previewTitle": "Markdown 下書き · {count} 件",
+  "draft.close": "閉じる",
+  "draft.copy": "コピー",
+  "draft.copied": "Markdown をコピーしました",
+  "draft.toComposer": "入力欄に入れる",
+  "draft.composerLead": "以下を md に保存してください："
 }

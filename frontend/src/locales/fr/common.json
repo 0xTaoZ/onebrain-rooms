@@ -499,5 +499,18 @@
   "snippet.none": "Aucun modèle correspondant",
   "snippet.delete": "Supprimer le modèle",
   "snippet.saveHint": "En ajouter : /save nom texte",
-  "snippet.saved": "Modèle /{name} enregistré"
+  "snippet.saved": "Modèle /{name} enregistré",
+  "draft.title": "Réponses rassemblées",
+  "draft.question": "Question : ",
+  "draft.pick": "Ajouter au brouillon Markdown",
+  "draft.unpick": "Retirer du brouillon",
+  "draft.picked": "{count} choisies",
+  "draft.preview": "Aperçu",
+  "draft.clear": "Effacer",
+  "draft.previewTitle": "Brouillon Markdown · {count} réponses",
+  "draft.close": "Fermer",
+  "draft.copy": "Copier",
+  "draft.copied": "Markdown copié",
+  "draft.toComposer": "Mettre dans la saisie",
+  "draft.composerLead": "Enregistre ceci dans un fichier md :"
 }

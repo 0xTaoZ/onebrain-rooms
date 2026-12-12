@@ -499,5 +499,18 @@
   "snippet.none": "沒有符合的模板",
   "snippet.delete": "刪除模板",
   "snippet.saveHint": "新增：/save 名稱 內容",
-  "snippet.saved": "已儲存模板 /{name}"
+  "snippet.saved": "已儲存模板 /{name}",
+  "draft.title": "整理的回覆",
+  "draft.question": "問題：",
+  "draft.pick": "加入 Markdown 草稿",
+  "draft.unpick": "從草稿移除",
+  "draft.picked": "已選 {count} 則",
+  "draft.preview": "預覽",
+  "draft.clear": "清除",
+  "draft.previewTitle": "Markdown 草稿 · {count} 則回覆",
+  "draft.close": "關閉",
+  "draft.copy": "複製",
+  "draft.copied": "已複製 Markdown",
+  "draft.toComposer": "放到輸入框",
+  "draft.composerLead": "請把下面內容存到 md："
 }
