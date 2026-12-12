@@ -2855,6 +2855,14 @@ fn parse_agent_protocol_messages_rejects_invalid_send_intent() {
 }
 
 #[test]
+fn parse_agent_protocol_messages_maps_near_miss_intents() {
+    let content = r#"[{"type":"send","to":"codex","intent":"Review","content":"please look"},{"type":"send","to":"you","intent":"answer","content":"done"}]"#;
+    let messages = ChatRunner::parse_agent_protocol_messages(content).expect("parsed");
+    assert_eq!(messages[0].intent.as_deref(), Some("request"));
+    assert_eq!(messages[1].intent.as_deref(), Some("reply"));
+}
+
+#[test]
 fn parse_agent_protocol_messages_rejects_empty_content() {
     let content = r#"[{"type":"conclusion","content":"   "}]"#;
     let err = ChatRunner::parse_agent_protocol_messages(content).expect_err("error");

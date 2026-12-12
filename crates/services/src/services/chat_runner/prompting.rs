@@ -2145,6 +2145,16 @@ impl ChatRunner {
 
     pub(super) fn normalize_protocol_send_intent(intent: &str) -> Option<String> {
         let normalized = intent.trim().to_ascii_lowercase();
+        // Common near-misses map onto the allowed set, so one stray word does
+        // not throw away an otherwise valid reply.
+        let normalized = match normalized.as_str() {
+            "review" | "ask" | "question" => "request".to_string(),
+            "answer" | "response" | "respond" => "reply".to_string(),
+            "fyi" | "info" | "inform" | "update" | "notice" => "notify".to_string(),
+            "blocked" | "block" => "blocker".to_string(),
+            "approve" | "approved" | "ack" | "acknowledge" => "confirm".to_string(),
+            _ => normalized,
+        };
         if PROTOCOL_SEND_INTENT_VALUES.contains(&normalized.as_str()) {
             Some(normalized)
         } else {
