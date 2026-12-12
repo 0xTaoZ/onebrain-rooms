@@ -512,5 +512,14 @@
   "draft.copy": "複製",
   "draft.copied": "已複製 Markdown",
   "draft.toComposer": "放到輸入框",
-  "draft.composerLead": "請把下面內容存到 md："
+  "draft.composerLead": "請把下面內容存到 md：",
+  "overview.title": "總覽：結論與變更檔案",
+  "overview.conclusions": "結論",
+  "overview.files": "變更的檔案（{count}）",
+  "overview.empty": "目前沒有",
+  "overview.loading": "載入中…",
+  "overview.error": "無法載入",
+  "overview.rounds": "{count} 輪",
+  "overview.reload": "重新整理",
+  "overview.close": "關閉"
 }

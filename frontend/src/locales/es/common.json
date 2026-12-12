@@ -512,5 +512,14 @@
   "draft.copy": "Copiar",
   "draft.copied": "Markdown copiado",
   "draft.toComposer": "Poner en la entrada",
-  "draft.composerLead": "Guarda lo siguiente en un archivo md:"
+  "draft.composerLead": "Guarda lo siguiente en un archivo md:",
+  "overview.title": "Resumen: conclusiones y archivos",
+  "overview.conclusions": "Conclusiones",
+  "overview.files": "Archivos cambiados ({count})",
+  "overview.empty": "Nada aún",
+  "overview.loading": "Cargando…",
+  "overview.error": "No se pudo cargar",
+  "overview.rounds": "{count} rondas",
+  "overview.reload": "Recargar",
+  "overview.close": "Cerrar"
 }

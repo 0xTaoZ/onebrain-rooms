@@ -512,5 +512,14 @@
   "draft.copy": "コピー",
   "draft.copied": "Markdown をコピーしました",
   "draft.toComposer": "入力欄に入れる",
-  "draft.composerLead": "以下を md に保存してください："
+  "draft.composerLead": "以下を md に保存してください：",
+  "overview.title": "概要：結論と変更ファイル",
+  "overview.conclusions": "結論",
+  "overview.files": "変更したファイル（{count}）",
+  "overview.empty": "まだありません",
+  "overview.loading": "読み込み中…",
+  "overview.error": "読み込めませんでした",
+  "overview.rounds": "{count} 回",
+  "overview.reload": "再読み込み",
+  "overview.close": "閉じる"
 }

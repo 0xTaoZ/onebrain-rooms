@@ -512,5 +512,14 @@
   "draft.copy": "Copier",
   "draft.copied": "Markdown copié",
   "draft.toComposer": "Mettre dans la saisie",
-  "draft.composerLead": "Enregistre ceci dans un fichier md :"
+  "draft.composerLead": "Enregistre ceci dans un fichier md :",
+  "overview.title": "Aperçu : conclusions et fichiers",
+  "overview.conclusions": "Conclusions",
+  "overview.files": "Fichiers modifiés ({count})",
+  "overview.empty": "Rien pour l’instant",
+  "overview.loading": "Chargement…",
+  "overview.error": "Chargement impossible",
+  "overview.rounds": "{count} tours",
+  "overview.reload": "Recharger",
+  "overview.close": "Fermer"
 }

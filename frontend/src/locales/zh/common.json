@@ -512,5 +512,14 @@
   "draft.copy": "复制",
   "draft.copied": "已复制 Markdown",
   "draft.toComposer": "放到输入框",
-  "draft.composerLead": "请把下面内容存到 md："
+  "draft.composerLead": "请把下面内容存到 md：",
+  "overview.title": "总览：结论与变更文件",
+  "overview.conclusions": "结论",
+  "overview.files": "变更的文件（{count}）",
+  "overview.empty": "目前没有",
+  "overview.loading": "加载中…",
+  "overview.error": "无法加载",
+  "overview.rounds": "{count} 轮",
+  "overview.reload": "刷新",
+  "overview.close": "关闭"
 }

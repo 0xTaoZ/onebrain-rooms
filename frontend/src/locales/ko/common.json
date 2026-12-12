@@ -512,5 +512,14 @@
   "draft.copy": "복사",
   "draft.copied": "Markdown을 복사했습니다",
   "draft.toComposer": "입력창에 넣기",
-  "draft.composerLead": "아래 내용을 md에 저장해 주세요:"
+  "draft.composerLead": "아래 내용을 md에 저장해 주세요:",
+  "overview.title": "개요: 결론과 변경 파일",
+  "overview.conclusions": "결론",
+  "overview.files": "변경한 파일 ({count})",
+  "overview.empty": "아직 없습니다",
+  "overview.loading": "불러오는 중…",
+  "overview.error": "불러오지 못했습니다",
+  "overview.rounds": "{count}회",
+  "overview.reload": "새로고침",
+  "overview.close": "닫기"
 }

@@ -512,5 +512,14 @@
   "draft.copy": "Copy",
   "draft.copied": "Copied the Markdown",
   "draft.toComposer": "Put in the input box",
-  "draft.composerLead": "Please save the following into an md file:"
+  "draft.composerLead": "Please save the following into an md file:",
+  "overview.title": "Overview: conclusions and files",
+  "overview.conclusions": "Conclusions",
+  "overview.files": "Files changed ({count})",
+  "overview.empty": "Nothing yet",
+  "overview.loading": "Loading…",
+  "overview.error": "Could not load",
+  "overview.rounds": "{count} rounds",
+  "overview.reload": "Reload",
+  "overview.close": "Close"
 }

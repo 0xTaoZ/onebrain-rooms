@@ -1107,6 +1107,15 @@ export const filesystemApi = {
 // -----------------------------------------------------------------------------
 
 export const chatSessionsApi = {
+  /** The session's protocol work items (artifacts, conclusions), oldest first. */
+  workItems: async (
+    sessionId: string,
+  ): Promise<import("./sessionOverview").OverviewWorkItem[]> => {
+    const r = await makeRequest(
+      `/api/chat/sessions/${encodeURIComponent(sessionId)}/work-items`,
+    );
+    return handleApiResponse<import("./sessionOverview").OverviewWorkItem[]>(r);
+  },
   list: async (
     status?: ChatSessionStatus,
     projectId?: string,

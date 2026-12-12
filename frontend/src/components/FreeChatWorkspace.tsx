@@ -1,6 +1,7 @@
 import { resolveUserMessageMentions } from "@/lib/userMessageRouting";
 import { modelDiffers } from "@/lib/mappers";
 import { PaperChatHeader } from "@/components/PaperChatHeader";
+import { SessionOverviewDrawer } from "@/components/SessionOverviewDrawer";
 import { runtimeModelLabel } from "@/lib/runtimeModelLabel";
 import { AgentCharacterAvatar } from "@/components/AgentCharacterAvatar";
 import { NeedsAckError } from "@/lib/chatQueueApi";
@@ -321,6 +322,7 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
   // "Only this round": one question and everything answering it, ignoring
   // the member filter and the clear point while it is on.
   const [focusedRoundId, setFocusedRoundId] = useState<string | null>(null);
+  const [overviewOpen, setOverviewOpen] = useState(false);
   const roundRootIds = useMemo(() => messagesWithReplies(messages), [messages]);
   const {
     visible: displayedMessages,
@@ -1031,6 +1033,7 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
     roundReturnRef.current = null;
     setDraftPickIds(new Set());
     setMarkdownDraftText(null);
+    setOverviewOpen(false);
     setSelectedSidebarMemberId(null);
     setStoppingSessionAgentIds({});
   }, [activeSessionId]);
@@ -1754,7 +1757,7 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
           </div>
         </div>
       )}
-      {theme === "paper" && <PaperChatHeader filesAvailable={canFitRelatedFiles} filesOpen={isRelatedFilesOpen} onToggleFiles={() => setIsRelatedFilesOpen(value => !value)} screenCleared={Boolean(chatClearedAt)} onToggleScreenClear={toggleChatScreenClear} />}
+      {theme === "paper" && <PaperChatHeader filesAvailable={canFitRelatedFiles} filesOpen={isRelatedFilesOpen} onToggleFiles={() => setIsRelatedFilesOpen(value => !value)} screenCleared={Boolean(chatClearedAt)} onToggleScreenClear={toggleChatScreenClear} onToggleOverview={sessionsAsync.source === "api" ? () => setOverviewOpen(value => !value) : undefined} />}
       <div
         data-paper-chat-grid={theme === "paper" ? "true" : undefined}
         style={
@@ -2415,6 +2418,14 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
             ))}
             <div ref={chatEndRef} />
           </ScrollArea>
+          {overviewOpen && activeSessionId && (
+            <SessionOverviewDrawer
+              sessionId={activeSessionId}
+              members={members}
+              t={t}
+              onClose={() => setOverviewOpen(false)}
+            />
+          )}
           {draftPickIds.size > 0 && markdownDraftText === null && (
             <div className="paper-draft-bar absolute bottom-3 right-3 z-10 flex items-center gap-2 rounded-full border border-[var(--line)] bg-[var(--surface,var(--paper))] px-3 py-1.5 text-[12px] text-[var(--ink)] shadow-md">
               <FilePlus className="h-3.5 w-3.5 text-[var(--primary)]" />
