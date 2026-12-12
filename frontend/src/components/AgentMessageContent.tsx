@@ -7,7 +7,10 @@ import { AgentMarkdown } from "@/components/AgentMarkdown";
 import { AgentRunStatusPill } from "@/components/AgentRunStatusPill";
 import { WorkflowCard } from "@/components/workflow/WorkflowCard";
 import { chatRunsApi } from "@/lib/api";
-import { streamingStructuredReplyText } from "@/lib/streamingReply";
+import {
+  streamingStructuredReplyFromLines,
+  streamingStructuredReplyText,
+} from "@/lib/streamingReply";
 import {
   flattenRunFileChanges,
   type AgentFileRow,
@@ -84,12 +87,24 @@ export const AgentMessageContent: React.FC<AgentMessageContentProps> = ({
     }
   }, [isRunning]);
 
+  // While a run streams, its reply arrives as assistant activity lines (the
+  // message text stays empty until the run ends). A structured reply is the
+  // JSON protocol, so read its send text out of those lines and show it as
+  // the reply body instead of printing the raw JSON in the activity panel.
+  const streamingReplyText = useMemo(() => {
+    if (!isRunning) return null;
+    return streamingStructuredReplyFromLines(
+      activity.lines
+        .filter((line) => line.line_type === "assistant")
+        .map((line) => line.content),
+    );
+  }, [activity.lines, isRunning]);
   const visibleActivityLines = useMemo(
     () =>
-      isRunning
+      isRunning && streamingReplyText === null
         ? activity.lines
         : activity.lines.filter((line) => line.line_type !== "assistant"),
-    [activity.lines, isRunning],
+    [activity.lines, isRunning, streamingReplyText],
   );
   const loadState: ActivityLoadState =
     activity.status === "pruned"
@@ -229,10 +244,13 @@ export const AgentMessageContent: React.FC<AgentMessageContentProps> = ({
   // conclusion when there is no send). Plain replies leave `replyText`
   // undefined and we fall back to the raw/i18n-localized text. While a
   // structured reply streams its JSON is incomplete, so show the send text
-  // read so far rather than the raw protocol.
+  // read so far (from the message text, or else the assistant activity lines)
+  // rather than the raw protocol.
   const replyText =
     message.replyText ??
-    (isRunning ? streamingStructuredReplyText(visibleMessageText) : null) ??
+    (isRunning
+      ? (streamingStructuredReplyText(visibleMessageText) ?? streamingReplyText)
+      : null) ??
     visibleMessageText;
   const hasReplyText = replyText.trim().length > 0;
   const displayReplyText =
