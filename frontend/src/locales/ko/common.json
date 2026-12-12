@@ -485,5 +485,8 @@
   "message.handedTo": "넘김:",
   "chat.screenClear.action": "화면 지우기",
   "chat.screenClear.restore": "이전 메시지 보기",
-  "chat.screenClear.hidden": "이전 메시지 {count}개 숨김"
+  "chat.screenClear.hidden": "이전 메시지 {count}개 숨김",
+  "chat.newReplies": "새 답글 {count}개",
+  "message.forward": "멤버에게 전달",
+  "message.forwardTo": "@{name}에게 전달"
 }

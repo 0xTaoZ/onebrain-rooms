@@ -485,5 +485,8 @@
   "message.handedTo": "引き継ぎ先",
   "chat.screenClear.action": "画面をクリア",
   "chat.screenClear.restore": "以前のメッセージを表示",
-  "chat.screenClear.hidden": "以前のメッセージ {count} 件を非表示"
+  "chat.screenClear.hidden": "以前のメッセージ {count} 件を非表示",
+  "chat.newReplies": "新しい返信 {count} 件",
+  "message.forward": "メンバーに転送",
+  "message.forwardTo": "@{name} に渡す"
 }

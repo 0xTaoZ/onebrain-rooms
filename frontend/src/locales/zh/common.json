@@ -485,5 +485,8 @@
   "message.handedTo": "交给了",
   "chat.screenClear.action": "清除画面",
   "chat.screenClear.restore": "显示先前消息",
-  "chat.screenClear.hidden": "已隐藏 {count} 条较早的消息"
+  "chat.screenClear.hidden": "已隐藏 {count} 条较早的消息",
+  "chat.newReplies": "{count} 条新回复",
+  "message.forward": "转派给成员",
+  "message.forwardTo": "交给 @{name}"
 }

@@ -485,5 +485,8 @@
   "message.handedTo": "pasado a",
   "chat.screenClear.action": "Limpiar pantalla",
   "chat.screenClear.restore": "Mostrar mensajes anteriores",
-  "chat.screenClear.hidden": "{count} mensajes anteriores ocultos"
+  "chat.screenClear.hidden": "{count} mensajes anteriores ocultos",
+  "chat.newReplies": "{count} respuestas nuevas",
+  "message.forward": "Reenviar a un miembro",
+  "message.forwardTo": "Para @{name}"
 }

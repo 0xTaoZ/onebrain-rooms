@@ -19,6 +19,7 @@ import {
   useChatClearedAt,
 } from "@/context/workspace/chatScreenClear";
 import { hideRecoveredRetryNotices } from "@/lib/protocolRetryNotices";
+import { countUnseen, finishedReplyIds } from "@/lib/unseenReplies";
 import { useAppScale } from "@/context/AppScaleContext";
 import {
   Plus,
@@ -37,6 +38,8 @@ import {
   Undo2,
   Columns2,
   Brain,
+  ArrowDown,
+  Forward,
 } from "lucide-react";
 import { ResourceStateNotice } from "@/components/ResourceState";
 import { ScrollArea } from "@/components/ScrollArea";
@@ -204,6 +207,14 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
   const [quotedMessage, setQuotedMessage] =
     useState<QuotedMessageReference | null>(null);
   const [composerFocusRequestKey, setComposerFocusRequestKey] = useState(0);
+  // "Forward to a member": quote the reply and start the draft with @name.
+  const [composerPrefill, setComposerPrefill] = useState<{
+    key: number;
+    text: string;
+  } | null>(null);
+  const [forwardMenuMessageId, setForwardMenuMessageId] = useState<
+    string | null
+  >(null);
   const [attachmentImagePreview, setAttachmentImagePreview] =
     useState<AttachmentImagePreview | null>(null);
   const [relatedFilesWidth, setRelatedFilesWidth] = useState(
@@ -808,9 +819,29 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
     chatEndRef.current?.scrollIntoView({ behavior: "auto", block: "end" });
   }, []);
 
+  // Replies that arrived while the reader was scrolled up, for the
+  // "N new replies" button; reaching the bottom marks them seen.
+  const replyIds = useMemo(
+    () => finishedReplyIds(displayedMessages),
+    [displayedMessages],
+  );
+  const seenReplyIdsRef = useRef<Set<string>>(new Set());
+  const [unseenReplyCount, setUnseenReplyCount] = useState(0);
+  const markRepliesSeen = useCallback(() => {
+    seenReplyIdsRef.current = new Set(replyIds);
+    setUnseenReplyCount(0);
+  }, [replyIds]);
+
   const handleChatScroll = useCallback(() => {
     chatAutoFollowRef.current = isChatScrolledToBottom();
-  }, [isChatScrolledToBottom]);
+    if (chatAutoFollowRef.current) markRepliesSeen();
+  }, [isChatScrolledToBottom, markRepliesSeen]);
+
+  const jumpToNewReplies = useCallback(() => {
+    chatAutoFollowRef.current = true;
+    chatEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    markRepliesSeen();
+  }, [markRepliesSeen]);
 
   const handleChatWheel = useCallback(
     (event: React.WheelEvent<HTMLDivElement>) => {
@@ -836,13 +867,19 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
     if (sessionChanged) {
       chatAutoFollowRef.current = true;
       scrollChatToBottom();
+      seenReplyIdsRef.current = new Set(replyIds);
+      setUnseenReplyCount(0);
       return;
     }
 
     if (chatAutoFollowRef.current) {
       scrollChatToBottom();
+      seenReplyIdsRef.current = new Set(replyIds);
+      setUnseenReplyCount(0);
+    } else {
+      setUnseenReplyCount(countUnseen(replyIds, seenReplyIdsRef.current));
     }
-  }, [activeSessionId, messages, scrollChatToBottom]);
+  }, [activeSessionId, messages, replyIds, scrollChatToBottom]);
 
   useEffect(
     () => () => {
@@ -856,6 +893,7 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
   useEffect(() => {
     setCopiedMessageId(null);
     setQuotedMessage(null);
+    setForwardMenuMessageId(null);
     setSelectedSidebarMemberId(null);
     setStoppingSessionAgentIds({});
   }, [activeSessionId]);
@@ -1185,6 +1223,28 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
       summary: summarizeMessage(text),
     });
     setComposerFocusRequestKey((key) => key + 1);
+  };
+
+  // Any click elsewhere closes the forward menu.
+  useEffect(() => {
+    if (!forwardMenuMessageId) return;
+    const close = () => setForwardMenuMessageId(null);
+    document.addEventListener("click", close);
+    return () => document.removeEventListener("click", close);
+  }, [forwardMenuMessageId]);
+
+  const handleForwardAgentMessage = (
+    messageId: string,
+    sender: string,
+    text: string,
+    memberName: string,
+  ) => {
+    setForwardMenuMessageId(null);
+    handleQuoteAgentMessage(messageId, sender, text);
+    setComposerPrefill((current) => ({
+      key: (current?.key ?? 0) + 1,
+      text: `@${memberName} `,
+    }));
   };
 
   const handleStopAgentMessage = async (
@@ -2044,6 +2104,61 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
                     >
                       <Quote className="h-3 w-3" />
                     </button>
+                    {members.some(
+                      (member) =>
+                        normalizeMentionHandle(member.name) !==
+                        normalizeMentionHandle(msg.sender),
+                    ) && (
+                      <div className="relative">
+                        <button
+                          type="button"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setForwardMenuMessageId((current) =>
+                              current === msg.id ? null : msg.id,
+                            );
+                          }}
+                          className="flex h-6 w-6 items-center justify-center rounded-sm text-[var(--ink-tertiary)] transition hover:bg-[var(--surface-2)] hover:text-[var(--ink-subtle)]"
+                          title={t("message.forward")}
+                          aria-label={t("message.forward")}
+                          aria-expanded={forwardMenuMessageId === msg.id}
+                        >
+                          <Forward className="h-3 w-3" />
+                        </button>
+                        {forwardMenuMessageId === msg.id && (
+                          <div
+                            role="menu"
+                            className="paper-forward-menu absolute right-0 top-7 z-20 min-w-[140px] rounded-md border border-[var(--line)] bg-[var(--surface,var(--paper))] py-1 shadow-md"
+                            onClick={(event) => event.stopPropagation()}
+                          >
+                            {members
+                              .filter(
+                                (member) =>
+                                  normalizeMentionHandle(member.name) !==
+                                  normalizeMentionHandle(msg.sender),
+                              )
+                              .map((member) => (
+                                <button
+                                  key={member.id}
+                                  type="button"
+                                  role="menuitem"
+                                  className="block w-full px-3 py-1.5 text-left text-[12px] text-[var(--ink)] hover:bg-[var(--surface-2)]"
+                                  onClick={() =>
+                                    handleForwardAgentMessage(
+                                      msg.id,
+                                      msg.sender,
+                                      msg.text,
+                                      member.name,
+                                    )
+                                  }
+                                >
+                                  {t("message.forwardTo", { name: member.name })}
+                                </button>
+                              ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
                     {!msg.isAgentRunning &&
                       msg.runId &&
                       currentWorkspacePath &&
@@ -2076,6 +2191,16 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
             ))}
             <div ref={chatEndRef} />
           </ScrollArea>
+          {unseenReplyCount > 0 && (
+            <button
+              type="button"
+              className="paper-chat-new-replies absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1 rounded-full border border-[var(--line)] bg-[var(--surface,var(--paper))] px-3 py-1.5 text-[12px] text-[var(--ink)] shadow-md transition hover:bg-[var(--surface-hover,var(--paper))]"
+              onClick={jumpToNewReplies}
+            >
+              {t("chat.newReplies", { count: unseenReplyCount })}
+              <ArrowDown size={13} />
+            </button>
+          )}
           </div>
 
           <FreeChatApprovalTray
@@ -2094,6 +2219,7 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
             mainAgentName={mainAgentHandle}
             apiAvailable={sessionsAsync.source === "api"}
             focusRequestKey={composerFocusRequestKey}
+            prefill={composerPrefill}
             t={t}
             onRetryMembers={handleRetryComposerMembers}
             onInputModeChange={setChatInputMode}

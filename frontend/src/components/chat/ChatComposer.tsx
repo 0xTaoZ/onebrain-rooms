@@ -150,6 +150,9 @@ interface ChatComposerProps {
   mainAgentName: string;
   apiAvailable: boolean;
   focusRequestKey: number;
+  /** Text to put at the start of the draft, such as `@codex ` when a reply
+   * is forwarded; applied each time `key` changes. */
+  prefill?: { key: number; text: string } | null;
   t: (key: string, replacements?: Record<string, string | number>) => string;
   onRetryMembers: () => void;
   onInputModeChange: (mode: ChatInputPrefillMode) => void;
@@ -169,6 +172,7 @@ const ChatComposerComponent: React.FC<ChatComposerProps> = ({
   mainAgentName,
   apiAvailable,
   focusRequestKey,
+  prefill,
   t,
   onRetryMembers,
   onInputModeChange,
@@ -222,6 +226,26 @@ const ChatComposerComponent: React.FC<ChatComposerProps> = ({
     if (focusRequestKey <= 0) return;
     textareaRef.current?.focus();
   }, [focusRequestKey]);
+
+  const prefillKey = prefill?.key;
+  const prefillText = prefill?.text;
+  useEffect(() => {
+    if (!prefillKey || !prefillText) return;
+    setInputText((current) => {
+      const next = current.startsWith(prefillText)
+        ? current
+        : `${prefillText}${current.trimStart()}`;
+      if (next) sessionDraftCache.set(sessionIdRef.current, next);
+      return next;
+    });
+    const textarea = textareaRef.current;
+    if (textarea) {
+      textarea.focus();
+      requestAnimationFrame(() => {
+        textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+      });
+    }
+  }, [prefillKey, prefillText]);
 
   useEffect(() => {
     if (inputMode === 'workflow') setIsMemberPickerOpen(false);
