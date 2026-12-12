@@ -1567,16 +1567,20 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
 
   // Files a reply mentioned without a diff open in an in-chat preview, which
   // also works from a phone over remote access.
+  // Each preview remembers the chat it was opened from, so a slow lookup
+  // that answers after the reader switched chats shows nothing.
   const [previewFile, setPreviewFile] = useState<{
+    sessionId: string | null;
     path: string;
     workspacePath?: string | null;
   } | null>(null);
   useEffect(() => setPreviewFile(null), [activeSessionId]);
   const previewArtifact = useCallback(
     (path: string, workspacePath?: string | null) =>
-      setPreviewFile({ path, workspacePath }),
-    [],
+      setPreviewFile({ sessionId: activeSessionId, path, workspacePath }),
+    [activeSessionId],
   );
+  const closePreview = useCallback(() => setPreviewFile(null), []);
 
   const handleOpenArtifact = useCallback(
     (file: AgentFileRow) => {
@@ -2456,12 +2460,15 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
             ))}
             <div ref={chatEndRef} />
           </ScrollArea>
-          {previewFile && activeSessionId && (
+          {previewFile &&
+            activeSessionId &&
+            previewFile.sessionId === activeSessionId && (
             <WorkspaceFilePreview
               sessionId={activeSessionId}
               path={previewFile.path}
+              workspacePath={previewFile.workspacePath}
               t={t}
-              onClose={() => setPreviewFile(null)}
+              onClose={closePreview}
               onReveal={
                 isLocalDesktopOrigin()
                   ? () =>
@@ -2482,6 +2489,7 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
               members={members}
               t={t}
               onClose={() => setOverviewOpen(false)}
+              onOpenFile={(path) => previewArtifact(path)}
             />
           )}
           {draftPickIds.size > 0 && markdownDraftText === null && (

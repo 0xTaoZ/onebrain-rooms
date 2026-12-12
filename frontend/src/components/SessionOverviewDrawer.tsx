@@ -16,9 +16,11 @@ export function SessionOverviewDrawer({
   members,
   t,
   onClose,
+  onOpenFile,
 }: {
   sessionId: string;
   members: Member[];
+  onOpenFile?: (path: string) => void;
   t: (key: string, params?: Record<string, string | number>) => string;
   onClose: () => void;
 }) {
@@ -121,9 +123,20 @@ export function SessionOverviewDrawer({
               <ul className="space-y-1">
                 {files.map((file) => (
                   <li key={file.path} className="flex items-baseline gap-2">
-                    <code className="min-w-0 flex-1 truncate font-mono text-[11px]" title={file.path}>
-                      {file.path}
-                    </code>
+                    {onOpenFile ? (
+                      <button
+                        type="button"
+                        className="min-w-0 flex-1 truncate text-left font-mono text-[11px] hover:text-[var(--primary)] hover:underline"
+                        title={file.path}
+                        onClick={() => onOpenFile(file.path)}
+                      >
+                        {file.path}
+                      </button>
+                    ) : (
+                      <code className="min-w-0 flex-1 truncate font-mono text-[11px]" title={file.path}>
+                        {file.path}
+                      </code>
+                    )}
                     <span className="shrink-0 text-[10px] text-[var(--ink-tertiary)]">
                       {file.memberIds.map(memberName).join("、")} · {t("overview.rounds", { count: file.count })}
                     </span>

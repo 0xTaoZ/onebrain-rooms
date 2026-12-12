@@ -88,6 +88,24 @@ const WORKSPACE_FILE_PREVIEW_BYTES: usize = 1024 * 1024;
 pub struct WorkspaceFileQuery {
     pub session_id: Uuid,
     pub path: String,
+    /// The workspace the reply came from, tried first. It only reorders the
+    /// chat's own workspaces; a path outside them is ignored.
+    #[serde(default)]
+    pub workspace_path: Option<String>,
+}
+
+fn prefer_workspace(mut workspace_paths: Vec<String>, preferred: Option<&str>) -> Vec<String> {
+    let Some(preferred) = preferred.map(str::trim).filter(|path| !path.is_empty()) else {
+        return workspace_paths;
+    };
+    if let Some(index) = workspace_paths
+        .iter()
+        .position(|path| path.trim() == preferred)
+    {
+        let path = workspace_paths.remove(index);
+        workspace_paths.insert(0, path);
+    }
+    workspace_paths
 }
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -156,6 +174,7 @@ pub async fn read_workspace_file(
     let workspace_paths = list_open_workspace_paths(&deployment.db().pool, query.session_id)
         .await
         .map_err(|err| ApiError::BadRequest(err.to_string()))?;
+    let workspace_paths = prefer_workspace(workspace_paths, query.workspace_path.as_deref());
     let path = query.path;
     let result =
         tokio::task::spawn_blocking(move || read_workspace_text_file(&path, &workspace_paths))
@@ -826,6 +845,20 @@ pub fn router() -> Router<DeploymentImpl> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prefer_workspace_only_reorders_known_workspaces() {
+        let paths = vec!["/a".to_string(), "/b".to_string()];
+        assert_eq!(
+            prefer_workspace(paths.clone(), Some("/b")),
+            vec!["/b", "/a"]
+        );
+        assert_eq!(
+            prefer_workspace(paths.clone(), Some("/etc")),
+            vec!["/a", "/b"]
+        );
+        assert_eq!(prefer_workspace(paths, None), vec!["/a", "/b"]);
+    }
 
     #[test]
     fn read_workspace_text_file_stays_inside_the_workspace() {

@@ -1045,9 +1045,14 @@ export const filesystemApi = {
   readWorkspaceFile: async (
     sessionId: string,
     path: string,
+    workspacePath?: string | null,
   ): Promise<WorkspaceFileContent> => {
     const r = await makeRequest(
-      `/api/filesystem/workspace-file${qs({ session_id: sessionId, path })}`,
+      `/api/filesystem/workspace-file${qs({
+        session_id: sessionId,
+        path,
+        workspace_path: workspacePath?.trim() || undefined,
+      })}`,
     );
     return handleApiResponse<WorkspaceFileContent>(r);
   },

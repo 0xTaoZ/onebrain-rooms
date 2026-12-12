@@ -16,6 +16,7 @@ const fileName = (path: string) => path.split(/[\\/]/).pop() || path;
 export function WorkspaceFilePreview({
   sessionId,
   path,
+  workspacePath,
   t,
   onClose,
   onReveal,
@@ -23,6 +24,7 @@ export function WorkspaceFilePreview({
 }: {
   sessionId: string;
   path: string;
+  workspacePath?: string | null;
   t: (key: string, params?: Record<string, string | number>) => string;
   onClose: () => void;
   onReveal?: () => void;
@@ -36,7 +38,7 @@ export function WorkspaceFilePreview({
     setFile(null);
     setError(null);
     filesystemApi
-      .readWorkspaceFile(sessionId, path)
+      .readWorkspaceFile(sessionId, path, workspacePath)
       .then((result) => {
         if (!cancelled) setFile(result);
       })
@@ -46,14 +48,19 @@ export function WorkspaceFilePreview({
     return () => {
       cancelled = true;
     };
-  }, [sessionId, path]);
+  }, [sessionId, path, workspacePath]);
 
+  // Escape closes only the preview: caught before the chat's own Escape
+  // handlers (such as leaving the single-round view) and stopped there.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented) onClose();
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [onClose]);
 
   const download = () => {
