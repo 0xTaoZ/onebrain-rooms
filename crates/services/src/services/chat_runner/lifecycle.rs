@@ -187,8 +187,7 @@ struct ResolvedMessageDelivery {
     member: ResolvedSessionMember,
     ordinal: i64,
     route_kind: db::models::chat_message_target::ChatMessageTargetRouteKind,
-    resolution_status:
-        db::models::chat_message_target::ChatMessageTargetResolutionStatus,
+    resolution_status: db::models::chat_message_target::ChatMessageTargetResolutionStatus,
 }
 
 #[derive(Debug, Clone)]
@@ -1057,7 +1056,11 @@ impl ChatRunner {
         if !mentions.is_empty() {
             return Ok(None);
         }
-        if meta.get("chat_input_mode").and_then(serde_json::Value::as_str) != Some("workflow") {
+        if meta
+            .get("chat_input_mode")
+            .and_then(serde_json::Value::as_str)
+            != Some("workflow")
+        {
             // Chat mode: someone still answers, picked without a model call.
             return self.auto_route_chat_member(session, content, None).await;
         }
@@ -1108,7 +1111,8 @@ impl ChatRunner {
                     ordinal: 0,
                     route_kind:
                         db::models::chat_message_target::ChatMessageTargetRouteKind::DefaultLead,
-                    resolution_status: db::models::chat_message_target::ChatMessageTargetResolutionStatus::Resolved,
+                    resolution_status:
+                        db::models::chat_message_target::ChatMessageTargetResolutionStatus::Resolved,
                 }],
                 Vec::new(),
             ));
@@ -1578,7 +1582,10 @@ impl ChatRunner {
 
     /// Replace `@所有人` / `@all` from the user with every live member's name.
     async fn expand_everyone(&self, session_id: Uuid, mentions: &[String]) -> Vec<String> {
-        if !mentions.iter().any(|mention| routing::is_everyone_handle(mention)) {
+        if !mentions
+            .iter()
+            .any(|mention| routing::is_everyone_handle(mention))
+        {
             return mentions.to_vec();
         }
         let mut expanded: Vec<String> = mentions
@@ -1586,12 +1593,16 @@ impl ChatRunner {
             .filter(|mention| !routing::is_everyone_handle(mention))
             .cloned()
             .collect();
-        if let Ok(members) = ChatSessionAgent::find_all_for_session(&self.db.pool, session_id).await {
+        if let Ok(members) = ChatSessionAgent::find_all_for_session(&self.db.pool, session_id).await
+        {
             for member in members
                 .into_iter()
                 .filter(|member| member.state != ChatSessionAgentState::Dead)
             {
-                if !expanded.iter().any(|name| name.eq_ignore_ascii_case(&member.member_name)) {
+                if !expanded
+                    .iter()
+                    .any(|name| name.eq_ignore_ascii_case(&member.member_name))
+                {
                     expanded.push(member.member_name);
                 }
             }
@@ -1623,7 +1634,11 @@ impl ChatRunner {
 
         if !is_workflow_mode {
             return self
-                .auto_route_chat_member(session, &message.content, Some((message.id, message.created_at)))
+                .auto_route_chat_member(
+                    session,
+                    &message.content,
+                    Some((message.id, message.created_at)),
+                )
                 .await;
         }
 
@@ -2635,8 +2650,15 @@ impl ChatRunner {
             let live_spool_path =
                 Self::workspace_live_spool_path(PathBuf::from(&workspace_path).as_path(), run_id);
 
+            let blind_review = if crate::services::chat_runner::blind_review::is_independent_message(source_message) {
+                let messages =
+                    ChatMessage::find_by_session_id(&self.db.pool, session_id, None).await?;
+                crate::services::chat_runner::blind_review::blind_review_scope(&messages, source_message, session_agent_id)
+            } else {
+                None
+            };
             let context_snapshot = self
-                .build_context_snapshot(session_id, &workspace_path)
+                .build_context_snapshot(session_id, &workspace_path, blind_review.as_ref())
                 .await?;
             startup_timing.mark(
                 startup_timing::StartupMilestoneName::ContextSnapshotBuilt,

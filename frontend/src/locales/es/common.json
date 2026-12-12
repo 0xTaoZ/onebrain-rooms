@@ -531,5 +531,8 @@
   "filePreview.error": "No se pudo abrir el archivo",
   "filePreview.truncated": "Solo se muestra el primer MB.",
   "filePreview.copied": "Copiado",
-  "filePreview.copyFailed": "No se pudo copiar"
+  "filePreview.copyFailed": "No se pudo copiar",
+  "independent.off": "Respuestas independientes: no",
+  "independent.on": "Respuestas independientes: sí",
+  "independent.hint": "Cada miembro responde sin ver las respuestas de los demás a este mensaje."
 }

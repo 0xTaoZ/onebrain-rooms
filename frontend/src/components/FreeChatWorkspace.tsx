@@ -1445,6 +1445,11 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
 
   const { requestDispatchAcknowledgement } = useWorkspace();
 
+  // Independent answers: while on, each message sent asks every member for
+  // their own answer, hiding the others' replies to it. Off in a new chat.
+  const [independentRound, setIndependentRound] = useState(false);
+  useEffect(() => setIndependentRound(false), [activeSessionId]);
+
   const handleComposerSubmit = useCallback(
     async (
       payload: ChatComposerSubmit,
@@ -1461,6 +1466,7 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
         sendMessage(payload.text, {
           chatInputMode: payload.inputMode,
           ...(quotedMessage ? { quotedMessage } : {}),
+          ...(independentRound ? { independent: true } : {}),
         });
         return "accepted";
       }
@@ -1508,6 +1514,7 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
     },
     [
       activeSessionId,
+      independentRound,
       requestDispatchAcknowledgement,
       ensureWorkflowRouteToMainAgent,
       locale,
@@ -2580,6 +2587,23 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
             members={members}
             onError={showToast}
           />
+
+          <div className="paper-independent-toggle flex items-center gap-2 px-4 pb-1 text-[11px] text-[var(--ink-tertiary)]">
+            <button
+              type="button"
+              aria-pressed={independentRound}
+              onClick={() => setIndependentRound((value) => !value)}
+              title={t("independent.hint")}
+              className={`rounded-full border px-2 py-0.5 transition ${
+                independentRound
+                  ? "border-[var(--primary)] bg-[color-mix(in_srgb,var(--primary)_12%,transparent)] text-[var(--ink)]"
+                  : "border-[var(--hairline)] hover:bg-[var(--surface-2)]"
+              }`}
+            >
+              {independentRound ? t("independent.on") : t("independent.off")}
+            </button>
+            {independentRound && <span>{t("independent.hint")}</span>}
+          </div>
 
           <ChatComposer
             key={activeSessionId}

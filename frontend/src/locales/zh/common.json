@@ -531,5 +531,8 @@
   "filePreview.error": "无法打开文件",
   "filePreview.truncated": "只显示前 1 MB。",
   "filePreview.copied": "已复制",
-  "filePreview.copyFailed": "复制失败"
+  "filePreview.copyFailed": "复制失败",
+  "independent.off": "各自回答：关",
+  "independent.on": "各自回答：开",
+  "independent.hint": "每位成员回答时看不到其他成员对这条消息的回复。"
 }

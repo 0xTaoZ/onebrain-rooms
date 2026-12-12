@@ -1701,6 +1701,9 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       meta.mentions = routeMentions;
     }
     meta.client_message_id = userMsgId;
+    if (options.independent) {
+      meta.independent = true;
+    }
     if (options.quotedMessage) {
       meta.reference = { message_id: options.quotedMessage.id };
     }

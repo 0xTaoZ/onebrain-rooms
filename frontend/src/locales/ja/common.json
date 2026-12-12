@@ -531,5 +531,8 @@
   "filePreview.error": "ファイルを開けません",
   "filePreview.truncated": "先頭 1 MB のみ表示しています。",
   "filePreview.copied": "コピーしました",
-  "filePreview.copyFailed": "コピーできませんでした"
+  "filePreview.copyFailed": "コピーできませんでした",
+  "independent.off": "個別回答：オフ",
+  "independent.on": "個別回答：オン",
+  "independent.hint": "各メンバーは、このメッセージへの他のメンバーの返信を見ずに答えます。"
 }

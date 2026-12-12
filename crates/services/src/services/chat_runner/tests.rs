@@ -5970,7 +5970,7 @@ async fn context_snapshots_preserve_warnings_without_rewriting_active_history() 
     .unwrap();
 
     let first = runner
-        .build_context_snapshot(session_id, workspace_path)
+        .build_context_snapshot(session_id, workspace_path, None)
         .await
         .unwrap();
     assert_eq!(
@@ -6005,7 +6005,7 @@ async fn context_snapshots_preserve_warnings_without_rewriting_active_history() 
     sqlx::query("INSERT INTO chat_messages (id, session_id, sender_type, content) VALUES (?, ?, 'user', 'new turn')")
         .bind(appended_id).bind(session_id).execute(&db.pool).await.unwrap();
     let second = runner
-        .build_context_snapshot(session_id, workspace_path)
+        .build_context_snapshot(session_id, workspace_path, None)
         .await
         .unwrap();
     assert_ne!(first.workspace_path, second.workspace_path);

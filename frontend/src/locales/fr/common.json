@@ -531,5 +531,8 @@
   "filePreview.error": "Impossible d’ouvrir le fichier",
   "filePreview.truncated": "Seul le premier Mo est affiché.",
   "filePreview.copied": "Copié",
-  "filePreview.copyFailed": "Copie impossible"
+  "filePreview.copyFailed": "Copie impossible",
+  "independent.off": "Réponses indépendantes : non",
+  "independent.on": "Réponses indépendantes : oui",
+  "independent.hint": "Chaque membre répond sans voir les réponses des autres à ce message."
 }

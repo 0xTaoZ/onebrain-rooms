@@ -38,6 +38,8 @@ export interface SendMessageOptions {
   workflowLeadAgentId?: string | null;
   persistToBackend?: boolean;
   placeholderMember?: Pick<Member, 'avatar' | 'name' | 'modelName'> | null;
+  /** Each member answers without seeing the others' replies to this message. */
+  independent?: boolean;
 }
 
 export type ToastTone = 'info' | 'success' | 'warning' | 'error';

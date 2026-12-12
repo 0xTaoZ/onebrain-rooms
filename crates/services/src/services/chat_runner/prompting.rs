@@ -536,6 +536,7 @@ impl ChatRunner {
         &self,
         session_id: Uuid,
         workspace_path: &str,
+        blind: Option<&super::blind_review::BlindReviewScope>,
     ) -> Result<ContextSnapshot, ChatRunnerError> {
         // Create context directory first (needed for cutoff files)
         let context_dir = PathBuf::from(workspace_path)
@@ -558,7 +559,11 @@ impl ChatRunner {
         // Main path reuses cached history and never waits for summarization.
         let full_context =
             crate::services::chat::build_full_context(&self.db.pool, session_id).await?;
-        let jsonl = full_context.jsonl;
+        let mut jsonl = full_context.jsonl;
+        if let Some(blind) = blind {
+            jsonl =
+                super::blind_review::filter_jsonl(&jsonl, "message_id", &blind.hidden_message_ids);
+        }
         // Each run reads its own snapshot; background jobs and later runs cannot
         // replace the file after its path has been injected into this run's prompt.
         let snapshot_dir = context_dir
@@ -568,6 +573,17 @@ impl ChatRunner {
         let context_path = snapshot_dir.join("messages.jsonl");
         fs::write(&context_path, jsonl.as_bytes()).await?;
         Self::sync_protocol_context_files(session_id, &snapshot_dir).await?;
+        if let Some(blind) = blind
+            && !blind.hidden_run_ids.is_empty()
+        {
+            for name in [SHARED_BLACKBOARD_FILE_NAME, WORK_RECORDS_FILE_NAME] {
+                let path = snapshot_dir.join(name);
+                let contents = fs::read_to_string(&path).await.unwrap_or_default();
+                let filtered =
+                    super::blind_review::filter_jsonl(&contents, "run_id", &blind.hidden_run_ids);
+                fs::write(&path, filtered).await?;
+            }
+        }
         tracing::info!(
             session_id = %session_id,
             workspace_path = %workspace_path,
@@ -1010,7 +1026,9 @@ impl ChatRunner {
             markdown.push_str(&agent.name);
             markdown.push('\n');
             // Where the team brain lives: sent once per conversation, so it stays cached.
-            markdown.push_str(&crate::services::brain::prompt_note(&crate::services::brain::brain_dir()));
+            markdown.push_str(&crate::services::brain::prompt_note(
+                &crate::services::brain::brain_dir(),
+            ));
             let normalized_system_prompt =
                 Self::strip_embedded_team_protocol_from_system_prompt(&agent.system_prompt);
             if !normalized_system_prompt.is_empty() {
@@ -1136,6 +1154,13 @@ impl ChatRunner {
             markdown.push('\n');
         }
         markdown.push_str("```\n");
+        if super::blind_review::is_independent_message(message) {
+            markdown.push_str(
+                "- mode: independent. The user wants each member's own answer: the other \
+                 members' replies to this message are hidden from you. Answer on your own \
+                 and do not ask other members for theirs.\n",
+            );
+        }
         if let Some((intent, meaning)) = Self::routed_message_intent_context(message, &agent.name) {
             markdown.push_str("- intent: ");
             markdown.push_str(&intent);
@@ -1898,8 +1923,7 @@ impl ChatRunner {
         let follows = &content[rest..];
         match (ch, object_keys) {
             (',', Some(keys)) => Self::object_key_at(follows).is_some_and(|key| {
-                AGENT_PROTOCOL_MESSAGE_KEYS.contains(&key)
-                    && !keys.iter().any(|seen| seen == key)
+                AGENT_PROTOCOL_MESSAGE_KEYS.contains(&key) && !keys.iter().any(|seen| seen == key)
             }),
             ('}', Some(_)) => {
                 follows.is_empty()
@@ -1915,8 +1939,7 @@ impl ChatRunner {
                 Some('"' | '{' | '[' | '-' | '0'..='9' | 't' | 'f' | 'n')
             ),
             (']', None) => {
-                follows.is_empty()
-                    || matches!(follows.chars().next(), Some(',' | '}' | ']'))
+                follows.is_empty() || matches!(follows.chars().next(), Some(',' | '}' | ']'))
             }
             _ => false,
         }
@@ -2570,7 +2593,7 @@ impl ChatRunner {
             prefix_hash: Self::prompt_prefix_hash(agent, team_protocol),
             ..Default::default()
         };
-        let messages =
+        let mut messages =
             match ChatMessage::find_by_session_id(&self.db.pool, source_message.session_id, None)
                 .await
             {
@@ -2580,6 +2603,13 @@ impl ChatRunner {
                     return context;
                 }
             };
+        // In an independent round, the other members' answers stay out of
+        // the new-messages list and the handoff brief.
+        if let Some(blind) =
+            super::blind_review::blind_review_scope(&messages, source_message, session_agent.id)
+        {
+            messages.retain(|message| !blind.hidden_message_ids.contains(&message.id));
+        }
         context.latest_message_id = messages.last().map(|message| message.id);
 
         let resumed = session_agent.state != ChatSessionAgentState::Dead
