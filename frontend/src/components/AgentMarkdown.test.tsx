@@ -77,6 +77,10 @@ assert.equal(cjkFriendlyEmphasis('`。**接`'), '`。**接`');
 assert.equal(cjkFriendlyEmphasis('```\n。**接\n```'), '```\n。**接\n```');
 // Plain English emphasis is untouched.
 assert.equal(cjkFriendlyEmphasis('a **b** c'), 'a **b** c');
+assert.equal(
+  cjkFriendlyEmphasis('- 步驟\n  ```\n  。**接\n  ```'),
+  '- 步驟\n  ```\n  。**接\n  ```',
+);
 
 // An opening pair split by markup trims the first mark.
 assert.match(

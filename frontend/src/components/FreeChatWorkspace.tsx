@@ -909,7 +909,7 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
   const seenReplyIdsRef = useRef<Set<string>>(new Set());
   const [unseenReplyCount, setUnseenReplyCount] = useState(0);
   const markRepliesSeen = useCallback(() => {
-    seenReplyIdsRef.current = new Set(replyIds);
+    for (const id of replyIds) seenReplyIdsRef.current.add(id);
     setUnseenReplyCount(0);
   }, [replyIds]);
 
@@ -1002,19 +1002,31 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
     if (sessionChanged) {
       chatAutoFollowRef.current = true;
       scrollChatToBottom();
-      seenReplyIdsRef.current = new Set(replyIds);
+      for (const id of replyIds) seenReplyIdsRef.current.add(id);
       setUnseenReplyCount(0);
       return;
     }
 
     if (chatAutoFollowRef.current) {
       scrollChatToBottom();
-      seenReplyIdsRef.current = new Set(replyIds);
+      for (const id of replyIds) seenReplyIdsRef.current.add(id);
       setUnseenReplyCount(0);
     } else {
       setUnseenReplyCount(countUnseen(replyIds, seenReplyIdsRef.current));
     }
   }, [activeSessionId, messages, replyIds, scrollChatToBottom]);
+
+  // A live reply grows word by word without changing the message list, so
+  // follow its height too while the reader is at the bottom.
+  useEffect(() => {
+    const content = chatEndRef.current?.parentElement;
+    if (!content || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (chatAutoFollowRef.current) scrollChatToBottom();
+    });
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, [activeSessionId, scrollChatToBottom]);
 
   useEffect(
     () => () => {
@@ -1391,9 +1403,10 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
   ) => {
     setForwardMenuMessageId(null);
     handleQuoteAgentMessage(messageId, sender, text);
+    // Member names already carry their "@".
     setComposerPrefill((current) => ({
       key: (current?.key ?? 0) + 1,
-      text: `@${memberName} `,
+      text: `@${memberName.replace(/^@/, "")} `,
     }));
   };
 
@@ -1436,6 +1449,10 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
     ): Promise<ChatComposerSubmitResult> => {
       if (payload.sessionId !== activeSessionId) return "rejected";
       chatAutoFollowRef.current = true;
+      // A new message starts a new round: leave "only this round" so it
+      // and its replies show, and follow them at the bottom.
+      roundReturnRef.current = null;
+      setFocusedRoundId(null);
 
       if (payload.files.length === 0) {
         if (payload.quotedMessageId !== quotedMessage?.id) return "rejected";
@@ -2277,7 +2294,11 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
                       type="button"
                       onClick={(event) => {
                         event.stopPropagation();
-                        handleQuoteAgentMessage(msg.id, msg.sender, msg.text);
+                        handleQuoteAgentMessage(
+                          msg.id,
+                          msg.sender,
+                          msg.replyText ?? msg.text,
+                        );
                       }}
                       className="flex h-6 w-6 items-center justify-center rounded-sm text-[var(--ink-tertiary)] transition hover:bg-[var(--surface-2)] hover:text-[var(--ink-subtle)]"
                       title={t("message.quote")}
@@ -2328,12 +2349,14 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
                                     handleForwardAgentMessage(
                                       msg.id,
                                       msg.sender,
-                                      msg.text,
+                                      msg.replyText ?? msg.text,
                                       member.name,
                                     )
                                   }
                                 >
-                                  {t("message.forwardTo", { name: member.name })}
+                                  {t("message.forwardTo", {
+                                    name: member.name.replace(/^@/, ""),
+                                  })}
                                 </button>
                               ))}
                           </div>

@@ -72,7 +72,7 @@ export const cjkFriendlyEmphasis = (markdown: string): string => {
       .replace(opener, `$1$2${ZERO_WIDTH_SPACE}`);
   // Fenced blocks and inline code spans pass through unchanged.
   return markdown
-    .split(/(^```[^\n]*\n[\s\S]*?^```[^\n]*$|`[^`\n]+`)/m)
+    .split(/(^[ \t]*```[^\n]*\n[\s\S]*?^[ \t]*```[^\n]*$|`[^`\n]+`)/m)
     .map((part, index) => (index % 2 === 1 ? part : fix(part)))
     .join("");
 };
