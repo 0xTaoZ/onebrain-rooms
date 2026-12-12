@@ -38,7 +38,8 @@ use utils::{log_msg::LogMsg, msg_store::MsgStore};
 use uuid::Uuid;
 
 use super::{
-    AgentProtocolError, AgentProtocolMessageType, ChatProtocolNoticeCode, ChatRunner,
+    AGENT_PROTOCOL_MESSAGE_KEYS, AgentProtocolError, AgentProtocolMessage, AgentProtocolMessageType,
+    ChatProtocolNoticeCode, ChatRunner,
     ChatRunnerError, ChatStreamEvent, ContinuationContext, ContinuationMessage, LifecycleEvent,
     MARKDOWN_PROTOCOL_OUTPUT_EXAMPLE_JSON, MAX_PROTOCOL_PARSE_RETRIES, PROTOCOL_OUTPUT_SCHEMA_JSON,
     RUNS_MAX_TOTAL_BYTES_PER_WORKSPACE, RUNS_PRUNE_TARGET_BYTES_PER_WORKSPACE,
@@ -6671,4 +6672,61 @@ fn parse_agent_protocol_messages_keeps_quoted_lists_inside_content() {
         messages[2].message_type,
         AgentProtocolMessageType::Conclusion
     ));
+}
+
+#[test]
+fn parse_agent_protocol_messages_keeps_quoted_multi_field_objects_inside_content() {
+    // Quoted objects with several fields, protocol keys included, and nested
+    // objects do not end the content early.
+    let content = r#"[
+  {"type": "send", "to": "you", "content": "我引用了 [{"type": "send", "to": "you"}]、{ "a": "1", "b": "2" } 和 {"protocol": {"mode": "retry"}, "run_id": "1"}。"},
+  {"type": "conclusion", "content": "完成"}
+]"#;
+
+    let messages = ChatRunner::parse_agent_protocol_messages(content).expect("messages");
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[0].to.as_deref(), Some("you"));
+    assert_eq!(
+        messages[0].content,
+        r#"我引用了 [{"type": "send", "to": "you"}]、{ "a": "1", "b": "2" } 和 {"protocol": {"mode": "retry"}, "run_id": "1"}。"#
+    );
+}
+
+#[test]
+fn parse_agent_protocol_messages_ignores_a_fence_quoted_in_content() {
+    // A preface, then a bare array whose content quotes a ```json example
+    // that opens with [{: the example is not the reply.
+    let content = r#"Here is my reply.
+[{"type": "send", "to": "you", "content": "範例：\n```json\n[{"type": "record", "content": "x"}]\n```"}]"#;
+
+    let messages = ChatRunner::parse_agent_protocol_messages(content).expect("messages");
+    assert_eq!(messages.len(), 1);
+    assert!(matches!(
+        messages[0].message_type,
+        AgentProtocolMessageType::Send
+    ));
+    assert!(messages[0].content.contains(r#"[{"type": "record", "content": "x"}]"#));
+}
+
+#[test]
+fn agent_protocol_message_keys_match_the_struct() {
+    let message = AgentProtocolMessage {
+        message_type: AgentProtocolMessageType::Send,
+        to: Some("you".to_string()),
+        intent: Some("notify".to_string()),
+        plan_check: Some(true),
+        content: "x".to_string(),
+        design_doc_path: Some(vec!["a.md".to_string()]),
+    };
+    let value = serde_json::to_value(&message).expect("serialize");
+    let mut keys: Vec<&str> = value
+        .as_object()
+        .expect("object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    let mut expected = AGENT_PROTOCOL_MESSAGE_KEYS.to_vec();
+    keys.sort_unstable();
+    expected.sort_unstable();
+    assert_eq!(keys, expected);
 }
