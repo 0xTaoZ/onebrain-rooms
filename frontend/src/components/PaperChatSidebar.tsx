@@ -1,6 +1,6 @@
 import { AgentProfileSheet } from './AgentProfileSheet';
 import { useCallback, useId, useState, type MouseEvent, type ReactNode } from 'react';
-import { ArrowLeft, Brain, FolderKanban, MessageCircle, MoreHorizontal, Plus, Search, Settings, Users, X } from 'lucide-react';
+import { ArrowLeft, Brain, ChevronsLeft, FolderKanban, MessageCircle, MoreHorizontal, Plus, Search, Settings, Users, X } from 'lucide-react';
 import { useWorkspace } from '@/context/WorkspaceContext';
 import { AgentCharacterAvatar } from './AgentCharacterAvatar';
 import { MemberActivityHeatmap } from './MemberActivityHeatmap';
@@ -15,6 +15,11 @@ import { openGroupMemberPicker } from '@/lib/teamNavigation';
 import { copyPlainText } from '@/lib/clipboard';
 import { projectDisplayName } from '@/lib/projectDisplay';
 import type { Member, Session, SidebarNavigationTarget } from '@/types';
+
+const LIST_COLLAPSED_KEY = 'onebrain-paper-list-collapsed';
+const readListCollapsed = () => {
+  try { return localStorage.getItem(LIST_COLLAPSED_KEY) === '1'; } catch { return false; }
+};
 
 export function PaperMemberAvatar({ member }: { member: Member }) {
   return <span className="paper-person-avatar"><AgentCharacterAvatar identity={`${member.runner ?? ''} ${member.name} ${member.modelName}`}>{member.avatar}</AgentCharacterAvatar></span>;
@@ -40,6 +45,12 @@ export function PaperChatSidebar({ activePage, workspaceNavigation, onSessionSel
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
 
   const [showWorkspace, setShowWorkspace] = useState(false);
+  // The conversation list folds away to leave just the rail; "Me" brings it back.
+  const [listCollapsed, setListCollapsedState] = useState(readListCollapsed);
+  const setListCollapsed = (value: boolean) => {
+    setListCollapsedState(value);
+    try { localStorage.setItem(LIST_COLLAPSED_KEY, value ? '1' : '0'); } catch { /* Storage may be disabled. */ }
+  };
   const [editingMemberId, setEditingMemberId] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [sessionMenu, setSessionMenu] = useState<SessionMenuAnchor | null>(null);
@@ -61,16 +72,24 @@ export function PaperChatSidebar({ activePage, workspaceNavigation, onSessionSel
   // Pages such as settings or the shared brain keep the chat list beside them.
   const navigationVisible = showWorkspace;
   const status = (member: Member) => member.status === 'run' ? (zh ? '正在工作' : 'Working') : member.status === 'on' ? (zh ? (locale === 'zh-TW' ? '空閒' : '空闲') : 'Idle') : (zh ? '不可用' : 'Unavailable');
-  const showChats = () => { setShowWorkspace(false); setSelectedMemberId(null); setTab('chats'); onNavigate('workspace'); };
-  const showMember = (id: string) => { setSelectedMemberId(id); setShowWorkspace(false); setTab('contacts'); onNavigate('workspace'); };
+  const showChats = () => { setListCollapsed(false); setShowWorkspace(false); setSelectedMemberId(null); setTab('chats'); onNavigate('workspace'); };
+  const showMember = (id: string) => { setListCollapsed(false); setSelectedMemberId(id); setShowWorkspace(false); setTab('contacts'); onNavigate('workspace'); };
+  const chatsShown = !navigationVisible && !selectedMember && tab === 'chats' && activePage === 'workspace';
+  // "Me" folds the list when it already shows the chats, and opens it otherwise.
+  const toggleChats = () => { if (chatsShown && !listCollapsed) setListCollapsed(true); else showChats(); };
+  const meLabel = listCollapsed
+    ? (zh ? (locale === 'zh-TW' ? '展開對話列表' : '展开会话列表') : 'Show conversations')
+    : chatsShown
+      ? (zh ? (locale === 'zh-TW' ? '收起對話列表' : '收起会话列表') : 'Hide conversations')
+      : (zh ? (locale === 'zh-TW' ? '聊天' : '聊天') : 'Chats');
   const latestMessage = !messagesAsync.loading && !messagesAsync.error ? messages.filter(message => !message.isThinking).at(-1) : undefined;
 
   return (
-    <div className="paper-navigation">
+    <div className="paper-navigation" data-list-collapsed={listCollapsed || undefined}>
       <SessionActionsMenu anchor={sessionMenu} onClose={closeSessionMenu} />
       {editingMemberId && <AgentProfileSheet key={editingMemberId} memberId={editingMemberId} onClose={() => setEditingMemberId(null)} />}
       <nav className="paper-agent-rail" aria-label={zh ? (locale === 'zh-TW' ? '成員與工作台' : '成员与工作台') : 'Members and workspace'}>
-        <button type="button" className="paper-rail-person" aria-pressed={!navigationVisible && !selectedMember} onClick={showChats}>
+        <button type="button" className="paper-rail-person" aria-pressed={!navigationVisible && !selectedMember} aria-expanded={!listCollapsed} title={meLabel} onClick={toggleChats}>
           <span className="paper-person-avatar paper-self-avatar">{zh ? '我' : 'Me'}</span>
           <span>{zh ? '我' : 'Me'}</span>
         </button>
@@ -92,7 +111,7 @@ export function PaperChatSidebar({ activePage, workspaceNavigation, onSessionSel
           <button type="button" className="paper-rail-person" aria-pressed={activePage === 'brain'} onClick={() => onNavigate('brain')}>
             <span className="paper-rail-tool"><Brain size={21} /></span><span>{zh ? (locale === 'zh-TW' ? '大腦' : '大脑') : 'Brain'}</span>
           </button>
-          <button type="button" className="paper-rail-person" aria-pressed={navigationVisible} onClick={() => setShowWorkspace(value => !value)}>
+          <button type="button" className="paper-rail-person" aria-pressed={navigationVisible} onClick={() => { setListCollapsed(false); setShowWorkspace(value => !value); }}>
             <span className="paper-rail-tool"><FolderKanban size={21} /></span><span>{zh ? (locale === 'zh-TW' ? '工作台' : '工作台') : 'Workspace'}</span>
           </button>
           <button type="button" className="paper-rail-person" onClick={() => onNavigate('providers')}>
@@ -110,6 +129,7 @@ export function PaperChatSidebar({ activePage, workspaceNavigation, onSessionSel
             {selectedMember ? <PaperMemberAvatar member={selectedMember} /> : <img className="paper-person-avatar" src="/logos/onebrain-logo.png" alt="" />}
             <div><strong>{selectedMember?.name.replace(/^@/, '') ?? 'OneBrain'}</strong><span>{selectedMember ? (zh ? (locale === 'zh-TW' ? '目前群成員資料' : '当前群成员资料') : 'Current group member') : (zh ? (locale === 'zh-TW' ? '你的協作空間' : '你的协作空间') : 'Your team space')}</span></div>
             <button type="button" className="paper-icon-button" aria-label={selectedMember ? (zh ? (locale === 'zh-TW' ? '成員設定' : '成员设置') : 'Member settings') : (zh ? (locale === 'zh-TW' ? '新增成員' : '添加成员') : 'Add members')} onClick={() => selectedMember ? setEditingMemberId(selectedMember.id) : openGroupMemberPicker()}><Settings size={19} /></button>
+            <button type="button" className="paper-icon-button paper-list-collapse" aria-label={zh ? (locale === 'zh-TW' ? '收起對話列表' : '收起会话列表') : 'Hide conversations'} title={zh ? (locale === 'zh-TW' ? '收起對話列表（點左側「我」展開）' : '收起会话列表（点左侧「我」展开）') : 'Hide conversations (click Me to show)'} onClick={() => setListCollapsed(true)}><ChevronsLeft size={19} /></button>
           </div>
           {projects.length > 1 && <label className="paper-project-picker"><FolderKanban size={15} /><select aria-label={zh ? (locale === 'zh-TW' ? '選擇專案' : '选择项目') : 'Choose project'} value={selectedProjectId} onChange={event => { setSelectedMemberId(null); setSelectedProjectId(event.target.value); }}>
             {projects.map(project => <option key={project.id} value={project.id}>{projectDisplayName(project)}</option>)}

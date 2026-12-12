@@ -94,8 +94,16 @@ body[data-mode="paper"] .paper-message-meta > span:last-child { margin-left: 0; 
 body[data-mode="paper"] .paper-chat-center > div:last-child > div:last-child { border-radius: 22px; padding: 16px 18px; min-height: 110px; }
 body[data-mode="paper"] .paper-chat-center textarea { font-family: inherit; font-size: 14px; line-height: 1.6; }
 body[data-mode="paper"] .paper-navigation button:focus-visible, body[data-mode="paper"] .paper-icon-button:focus-visible, body[data-mode="paper"] .paper-navigation select:focus-visible, body[data-mode="paper"] .paper-conversation-search:focus-within { outline: 2px solid var(--primary); outline-offset: 2px; }
+/* The conversation list folded away (PaperChatSidebar): only the rail stays. */
+body[data-mode="paper"] .paper-app-shell > aside:has(.paper-navigation[data-list-collapsed]) { width: 85px !important; }
+body[data-mode="paper"] .paper-app-shell > aside .paper-navigation[data-list-collapsed] .paper-conversation-panel { display: none; }
+body[data-mode="paper"] .paper-app-shell > aside .paper-navigation[data-list-collapsed] .paper-agent-rail { border-right: 0; }
+body[data-mode="paper"] .paper-list-collapse { margin-left: -6px; }
+/* In the narrow drawer the list never folds, so its button is not offered. */
+body[data-mode="paper"] .paper-app-shell > div .paper-list-collapse { display: none; }
 @media (max-width: 1000px) {
   body[data-mode="paper"] .paper-app-shell > aside { width: 324px !important; }
+  body[data-mode="paper"] .paper-app-shell > aside:has(.paper-navigation[data-list-collapsed]) { width: 85px !important; }
   body[data-mode="paper"] .paper-chat-center { padding: 14px 18px; }
   body[data-mode="paper"] .paper-chat-heading { padding: 18px; }
 }
@@ -229,8 +237,8 @@ body[data-mode="paper"] .paper-rail-person[data-status="i"] .agent-character-ima
 .cjk-halt { font-family: "PingFang TC", "PingFang SC", sans-serif; font-feature-settings: "halt"; }
 html:lang(zh-Hans) .cjk-halt { font-family: "PingFang SC", "PingFang TC", sans-serif; }
 html:lang(ja) .cjk-halt { font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", sans-serif; }
+html:lang(ko) .cjk-halt { font-family: "Apple SD Gothic Neo", sans-serif; }
 /* In bold the desktop app showed no half-width glyph, so there a closing mark
    drops the space on its right with letter-spacing instead. Opening marks
    keep their space, which is on the left. */
 strong .cjk-halt-close, b .cjk-halt-close { font-feature-settings: normal; letter-spacing: -0.5em; }
-html:lang(ko) .cjk-halt { font-family: "Apple SD Gothic Neo", sans-serif; }
