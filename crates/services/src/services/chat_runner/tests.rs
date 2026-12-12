@@ -6617,3 +6617,58 @@ fn only_a_protocol_retry_reopens_the_source_delivery() {
         DeliveryFinalization::CompleteAndClaimNext
     );
 }
+
+#[test]
+fn parse_agent_protocol_messages_does_not_take_a_quoted_example_for_the_reply() {
+    // The content quotes a protocol example without escaping its quotes. The
+    // reply itself must be repaired, not replaced by the quoted `[...]`.
+    let content = r#"[
+  {"type": "send", "to": "you", "content": "上則我引用了 [{"type":"send"}] 這種寫法，沒有加反斜線。"},
+  {"type": "conclusion", "content": "說明完畢。"}
+]"#;
+
+    let messages = ChatRunner::parse_agent_protocol_messages(content).expect("messages");
+    assert_eq!(messages.len(), 2);
+    assert!(matches!(
+        messages[0].message_type,
+        AgentProtocolMessageType::Send
+    ));
+    assert_eq!(messages[0].to.as_deref(), Some("you"));
+    assert!(messages[0].content.contains(r#"[{"type":"send"}]"#));
+}
+
+#[test]
+fn parse_agent_protocol_messages_repairs_an_odd_number_of_quotes() {
+    // One stray quote leaves the bracket count unbalanced before repair.
+    let content = r#"```json
+[
+  {"type": "send", "to": "you", "content": "寬度 12" 的螢幕 [見附圖"},
+  {"type": "record", "content": "ok"}
+]
+```"#;
+
+    let messages = ChatRunner::parse_agent_protocol_messages(content).expect("messages");
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[0].content, r#"寬度 12" 的螢幕 [見附圖"#);
+}
+
+#[test]
+fn parse_agent_protocol_messages_keeps_quoted_lists_inside_content() {
+    // Quotes followed by `,` `}` or `]` inside the text do not end it.
+    let content = r#"[
+  {"type": "send", "to": "you", "content": "字型用 "PingFang TC", "PingFang SC", sans-serif；陣列 arr["k"] 與物件 {"a": "b"} 都照原樣。"},
+  {"type": "artifact", "content": ["frontend/src/a.ts", "frontend/src/b.ts"]},
+  {"type": "conclusion", "content": "完成"}
+]"#;
+
+    let messages = ChatRunner::parse_agent_protocol_messages(content).expect("messages");
+    assert_eq!(messages.len(), 3);
+    assert_eq!(
+        messages[0].content,
+        r#"字型用 "PingFang TC", "PingFang SC", sans-serif；陣列 arr["k"] 與物件 {"a": "b"} 都照原樣。"#
+    );
+    assert!(matches!(
+        messages[2].message_type,
+        AgentProtocolMessageType::Conclusion
+    ));
+}

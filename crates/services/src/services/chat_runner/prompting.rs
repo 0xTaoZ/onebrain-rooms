@@ -1506,6 +1506,9 @@ impl ChatRunner {
 
     pub(super) fn extract_relaxed_json_from_content(content: &str) -> Option<String> {
         let trimmed = content.trim();
+        if let Some(whole) = Self::whole_protocol_array(trimmed) {
+            return Some(whole.to_string());
+        }
         if matches!(trimmed.chars().next(), Some('[' | '{'))
             && let Some(candidate) = Self::extract_balanced_json_like_prefix(trimmed)
         {
@@ -1731,10 +1734,11 @@ impl ChatRunner {
                         let next_non_ws = Self::next_non_whitespace_char(content, next);
                         let closes_string = match role {
                             StringRole::Key => next_non_ws == Some(':'),
-                            StringRole::Value => {
-                                matches!(next_non_ws, Some(',' | '}' | ']'))
-                                    || next_non_ws.is_none()
-                            }
+                            StringRole::Value => Self::value_string_closes(
+                                content,
+                                next,
+                                matches!(scopes.last(), Some(Scope::Object { .. })),
+                            ),
                         };
 
                         if closes_string {
@@ -1829,6 +1833,63 @@ impl ChatRunner {
         }
 
         repaired
+    }
+
+    /// Whether a `"` inside a value string, followed by `content[after..]`,
+    /// ends the string. A bare `,` `}` or `]` is not enough: quoted text such
+    /// as `"PingFang TC", sans-serif` or `"a"]` would end the string early.
+    /// The quote must be followed by what can follow a value in the protocol:
+    /// - in an object, `,` then the next `"key":`, or `}` then the next item
+    ///   (`,` + `{`) or the array's closing `]` at the end;
+    /// - in an array, `,` then a value, or `]` then `,` `}` `]` or the end.
+    pub(super) fn value_string_closes(content: &str, after: usize, in_object: bool) -> bool {
+        let at = Self::skip_json_whitespace(content, after);
+        let Some(ch) = content[at..].chars().next() else {
+            return true;
+        };
+        let rest = Self::skip_json_whitespace(content, at + ch.len_utf8());
+        let follows = &content[rest..];
+        // After an item's `}`: the next item, or the array's `]` with only
+        // a closing fence (or nothing) after it.
+        let ends_item = |text: &str| {
+            text.is_empty()
+                || text
+                    .strip_prefix(']')
+                    .is_some_and(|tail| matches!(tail.trim(), "" | "```"))
+                || (text.starts_with(',') && {
+                    let next = text[1..].trim_start();
+                    next.starts_with('{') || Self::starts_with_object_key(next)
+                })
+        };
+        match (ch, in_object) {
+            (',', true) => Self::starts_with_object_key(follows),
+            ('}', true) => ends_item(follows),
+            (',', false) => matches!(
+                follows.chars().next(),
+                Some('"' | '{' | '[' | '-' | '0'..='9' | 't' | 'f' | 'n')
+            ),
+            (']', false) => {
+                follows.is_empty()
+                    || matches!(follows.chars().next(), Some(',' | '}' | ']'))
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether text starts with an object key: `"identifier"` then `:`.
+    pub(super) fn starts_with_object_key(text: &str) -> bool {
+        let Some(rest) = text.strip_prefix('"') else {
+            return false;
+        };
+        let Some(end) = rest.find('"') else {
+            return false;
+        };
+        let key = &rest[..end];
+        !key.is_empty()
+            && key
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+            && rest[end + 1..].trim_start().starts_with(':')
     }
 
     pub(super) fn find_json_string_end(content: &str, start: usize) -> Option<usize> {
@@ -2165,6 +2226,19 @@ impl ChatRunner {
         content: &str,
     ) -> Result<Option<String>, serde_json::Error> {
         let trimmed = content.trim();
+        // A reply that opens a protocol array (`[` then `{`) is that array. If
+        // it does not parse, report it as invalid so the relaxed repair runs,
+        // rather than scanning on and taking a `{...}` or `[...]` quoted in
+        // its content for the reply.
+        if Self::opens_protocol_array(trimmed) {
+            return Self::extract_json_prefix(trimmed);
+        }
+        if let Some(fenced) = Self::fenced_block_body(trimmed)
+            && Self::opens_protocol_array(fenced)
+        {
+            return Self::extract_json_prefix(fenced);
+        }
+
         if matches!(trimmed.chars().next(), Some('[' | '{'))
             && let Ok(Some(candidate)) = Self::extract_json_prefix(trimmed)
         {
@@ -2198,6 +2272,41 @@ impl ChatRunner {
         }
 
         Ok(None)
+    }
+
+    /// Whether text opens like a protocol reply: `[`, then `{` after any space.
+    pub(super) fn opens_protocol_array(text: &str) -> bool {
+        let text = text.trim_start();
+        text.starts_with('[') && text[1..].trim_start().starts_with('{')
+    }
+
+    /// The body of the first fenced block (```json or ```), up to the last
+    /// closing fence, trimmed. None when there is no fence.
+    pub(super) fn fenced_block_body(text: &str) -> Option<&str> {
+        let (start, label_len) = match text.find("```json") {
+            Some(start) => (start, 7),
+            None => (text.find("```")?, 3),
+        };
+        let body_start = start + label_len;
+        let rest = &text[body_start..];
+        let body = match rest.rfind("```") {
+            Some(end) => &rest[..end],
+            None => rest,
+        };
+        Some(body.trim())
+    }
+
+    /// The whole reply when it is one protocol array, bare or fenced: it opens
+    /// with `[` and `{` and ends with `]`. Taken whole, without counting
+    /// brackets first, so quotes the repair has yet to escape cannot cut it.
+    pub(super) fn whole_protocol_array(text: &str) -> Option<&str> {
+        let text = text.trim();
+        let body = if Self::opens_protocol_array(text) {
+            text
+        } else {
+            Self::fenced_block_body(text)?
+        };
+        (Self::opens_protocol_array(body) && body.ends_with(']')).then_some(body)
     }
 
     pub(super) fn extract_json_prefix(content: &str) -> Result<Option<String>, serde_json::Error> {
