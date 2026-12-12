@@ -345,7 +345,7 @@ check(
     errorSummaryCss.includes("column-gap: 10px") &&
     errorDetailCss.includes("padding: 3px 0 0 58px") &&
     taskStatusCss.includes("width: 14px") &&
-    taskRowCss.includes("font-family: 'JetBrains Mono', monospace") &&
+    taskRowCss.includes('font-family: "JetBrains Mono", "SF Mono", ui-monospace') &&
     taskRowCss.includes("font-size: 14px") &&
     taskRowCss.includes("color: var(--ink-muted") &&
     taskLabelCss.includes("font-size: inherit") &&
