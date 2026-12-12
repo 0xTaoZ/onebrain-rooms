@@ -521,5 +521,15 @@
   "overview.error": "読み込めませんでした",
   "overview.rounds": "{count} 回",
   "overview.reload": "再読み込み",
-  "overview.close": "閉じる"
+  "overview.close": "閉じる",
+  "filePreview.title": "{name} をプレビュー",
+  "filePreview.copy": "内容をコピー",
+  "filePreview.download": "ダウンロード",
+  "filePreview.reveal": "Finder で表示",
+  "filePreview.close": "閉じる",
+  "filePreview.loading": "読み込み中…",
+  "filePreview.error": "ファイルを開けません",
+  "filePreview.truncated": "先頭 1 MB のみ表示しています。",
+  "filePreview.copied": "コピーしました",
+  "filePreview.copyFailed": "コピーできませんでした"
 }

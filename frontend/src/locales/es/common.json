@@ -521,5 +521,15 @@
   "overview.error": "No se pudo cargar",
   "overview.rounds": "{count} rondas",
   "overview.reload": "Recargar",
-  "overview.close": "Cerrar"
+  "overview.close": "Cerrar",
+  "filePreview.title": "Vista previa de {name}",
+  "filePreview.copy": "Copiar contenido",
+  "filePreview.download": "Descargar",
+  "filePreview.reveal": "Mostrar en Finder",
+  "filePreview.close": "Cerrar",
+  "filePreview.loading": "Cargando…",
+  "filePreview.error": "No se pudo abrir el archivo",
+  "filePreview.truncated": "Solo se muestra el primer MB.",
+  "filePreview.copied": "Copiado",
+  "filePreview.copyFailed": "No se pudo copiar"
 }

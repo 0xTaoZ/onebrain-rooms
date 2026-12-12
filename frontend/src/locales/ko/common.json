@@ -521,5 +521,15 @@
   "overview.error": "불러오지 못했습니다",
   "overview.rounds": "{count}회",
   "overview.reload": "새로고침",
-  "overview.close": "닫기"
+  "overview.close": "닫기",
+  "filePreview.title": "{name} 미리보기",
+  "filePreview.copy": "내용 복사",
+  "filePreview.download": "다운로드",
+  "filePreview.reveal": "Finder에서 보기",
+  "filePreview.close": "닫기",
+  "filePreview.loading": "불러오는 중…",
+  "filePreview.error": "파일을 열 수 없습니다",
+  "filePreview.truncated": "처음 1MB만 표시합니다.",
+  "filePreview.copied": "복사했습니다",
+  "filePreview.copyFailed": "복사하지 못했습니다"
 }

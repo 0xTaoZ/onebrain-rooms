@@ -521,5 +521,15 @@
   "overview.error": "无法加载",
   "overview.rounds": "{count} 轮",
   "overview.reload": "刷新",
-  "overview.close": "关闭"
+  "overview.close": "关闭",
+  "filePreview.title": "预览 {name}",
+  "filePreview.copy": "复制内容",
+  "filePreview.download": "下载",
+  "filePreview.reveal": "在 Finder 中显示",
+  "filePreview.close": "关闭",
+  "filePreview.loading": "加载中…",
+  "filePreview.error": "无法打开文件",
+  "filePreview.truncated": "只显示前 1 MB。",
+  "filePreview.copied": "已复制",
+  "filePreview.copyFailed": "复制失败"
 }

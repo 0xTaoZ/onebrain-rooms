@@ -1035,7 +1035,22 @@ export interface RenameDirectoryRequest {
   name: string;
 }
 
+export interface WorkspaceFileContent {
+  path: string;
+  content: string;
+  truncated: boolean;
+}
+
 export const filesystemApi = {
+  readWorkspaceFile: async (
+    sessionId: string,
+    path: string,
+  ): Promise<WorkspaceFileContent> => {
+    const r = await makeRequest(
+      `/api/filesystem/workspace-file${qs({ session_id: sessionId, path })}`,
+    );
+    return handleApiResponse<WorkspaceFileContent>(r);
+  },
   listRoots: async (): Promise<DirectoryEntry[]> => {
     const r = await makeRequest("/api/filesystem/roots");
     return handleApiResponse<DirectoryEntry[]>(r);

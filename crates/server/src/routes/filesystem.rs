@@ -81,6 +81,92 @@ fn filesystem_error_message(operation: &str, error: FilesystemError) -> String {
     }
 }
 
+/// Largest preview a reply's file link returns; longer files are cut here.
+const WORKSPACE_FILE_PREVIEW_BYTES: usize = 1024 * 1024;
+
+#[derive(Debug, Deserialize)]
+pub struct WorkspaceFileQuery {
+    pub session_id: Uuid,
+    pub path: String,
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct WorkspaceFileContent {
+    pub path: String,
+    pub content: String,
+    pub truncated: bool,
+}
+
+/// Read a text file for preview, but only one inside the chat's workspaces:
+/// the path, after resolving `..` and symlinks, must sit under one of them.
+fn read_workspace_text_file(
+    path: &str,
+    workspace_paths: &[String],
+) -> Result<WorkspaceFileContent, String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err("Path is required".to_string());
+    }
+    let requested = Path::new(trimmed);
+    let roots: Vec<PathBuf> = workspace_paths
+        .iter()
+        .map(|root| root.trim())
+        .filter(|root| !root.is_empty())
+        .filter_map(|root| std::fs::canonicalize(root).ok())
+        .collect();
+    let candidates: Vec<PathBuf> = if requested.is_absolute() {
+        vec![requested.to_path_buf()]
+    } else {
+        validate_workspace_relative_path(requested)?;
+        roots.iter().map(|root| root.join(requested)).collect()
+    };
+    let resolved = candidates
+        .iter()
+        .filter_map(|candidate| std::fs::canonicalize(candidate).ok())
+        .find(|resolved| roots.iter().any(|root| resolved.starts_with(root)))
+        .ok_or_else(|| "File not found in this chat's workspace".to_string())?;
+    if !resolved.is_file() {
+        return Err("Path is not a file".to_string());
+    }
+
+    use std::io::Read as _;
+    let mut bytes = Vec::new();
+    std::fs::File::open(&resolved)
+        .and_then(|file| {
+            file.take(WORKSPACE_FILE_PREVIEW_BYTES as u64 + 1)
+                .read_to_end(&mut bytes)
+        })
+        .map_err(|err| err.to_string())?;
+    let truncated = bytes.len() > WORKSPACE_FILE_PREVIEW_BYTES;
+    bytes.truncate(WORKSPACE_FILE_PREVIEW_BYTES);
+    if bytes.contains(&0) {
+        return Err("Binary files cannot be previewed".to_string());
+    }
+    Ok(WorkspaceFileContent {
+        path: resolved.to_string_lossy().into_owned(),
+        content: String::from_utf8_lossy(&bytes).into_owned(),
+        truncated,
+    })
+}
+
+pub async fn read_workspace_file(
+    State(deployment): State<DeploymentImpl>,
+    Query(query): Query<WorkspaceFileQuery>,
+) -> Result<ResponseJson<ApiResponse<WorkspaceFileContent>>, ApiError> {
+    let workspace_paths = list_open_workspace_paths(&deployment.db().pool, query.session_id)
+        .await
+        .map_err(|err| ApiError::BadRequest(err.to_string()))?;
+    let path = query.path;
+    let result =
+        tokio::task::spawn_blocking(move || read_workspace_text_file(&path, &workspace_paths))
+            .await
+            .map_err(|err| ApiError::BadRequest(err.to_string()))?;
+    Ok(ResponseJson(match result {
+        Ok(file) => ApiResponse::success(file),
+        Err(message) => ApiResponse::error(&message),
+    }))
+}
+
 fn filesystem_error_response<T>(
     operation: &str,
     error: FilesystemError,
@@ -734,11 +820,44 @@ pub fn router() -> Router<DeploymentImpl> {
         .route("/filesystem/git-repos", get(list_git_repos))
         .route("/filesystem/select-directory", post(select_directory))
         .route("/filesystem/open-in-explorer", post(open_in_explorer))
+        .route("/filesystem/workspace-file", get(read_workspace_file))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn read_workspace_text_file_stays_inside_the_workspace() {
+        let workspace = tempfile::tempdir().expect("workspace");
+        let outside = tempfile::tempdir().expect("outside");
+        std::fs::create_dir_all(workspace.path().join("docs")).unwrap();
+        std::fs::write(workspace.path().join("docs/report.md"), "# 報告").unwrap();
+        std::fs::write(outside.path().join("secret.txt"), "no").unwrap();
+        let roots = vec![workspace.path().to_string_lossy().to_string()];
+
+        let file = read_workspace_text_file("docs/report.md", &roots).expect("read");
+        assert_eq!(file.content, "# 報告");
+        assert!(!file.truncated);
+
+        let absolute = workspace.path().join("docs/report.md");
+        assert!(read_workspace_text_file(&absolute.to_string_lossy(), &roots).is_ok());
+
+        let escape = outside.path().join("secret.txt");
+        assert!(read_workspace_text_file(&escape.to_string_lossy(), &roots).is_err());
+        assert!(read_workspace_text_file("../secret.txt", &roots).is_err());
+        assert!(read_workspace_text_file("docs", &roots).is_err());
+        assert!(read_workspace_text_file("docs/report.md", &[]).is_err());
+
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&escape, workspace.path().join("link.txt")).unwrap();
+            assert!(read_workspace_text_file("link.txt", &roots).is_err());
+        }
+
+        std::fs::write(workspace.path().join("blob.bin"), [1u8, 0, 2]).unwrap();
+        assert!(read_workspace_text_file("blob.bin", &roots).is_err());
+    }
 
     #[test]
     fn resolve_open_target_path_keeps_absolute_path() {

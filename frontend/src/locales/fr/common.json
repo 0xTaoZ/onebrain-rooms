@@ -521,5 +521,15 @@
   "overview.error": "Chargement impossible",
   "overview.rounds": "{count} tours",
   "overview.reload": "Recharger",
-  "overview.close": "Fermer"
+  "overview.close": "Fermer",
+  "filePreview.title": "Aperçu de {name}",
+  "filePreview.copy": "Copier le contenu",
+  "filePreview.download": "Télécharger",
+  "filePreview.reveal": "Afficher dans le Finder",
+  "filePreview.close": "Fermer",
+  "filePreview.loading": "Chargement…",
+  "filePreview.error": "Impossible d’ouvrir le fichier",
+  "filePreview.truncated": "Seul le premier Mo est affiché.",
+  "filePreview.copied": "Copié",
+  "filePreview.copyFailed": "Copie impossible"
 }

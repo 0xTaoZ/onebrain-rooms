@@ -521,5 +521,15 @@
   "overview.error": "Could not load",
   "overview.rounds": "{count} rounds",
   "overview.reload": "Reload",
-  "overview.close": "Close"
+  "overview.close": "Close",
+  "filePreview.title": "Preview {name}",
+  "filePreview.copy": "Copy contents",
+  "filePreview.download": "Download",
+  "filePreview.reveal": "Show in Finder",
+  "filePreview.close": "Close",
+  "filePreview.loading": "Loading…",
+  "filePreview.error": "Could not open the file",
+  "filePreview.truncated": "Only the first 1 MB is shown.",
+  "filePreview.copied": "Copied",
+  "filePreview.copyFailed": "Could not copy"
 }

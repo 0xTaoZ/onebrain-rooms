@@ -521,5 +521,15 @@
   "overview.error": "無法載入",
   "overview.rounds": "{count} 輪",
   "overview.reload": "重新整理",
-  "overview.close": "關閉"
+  "overview.close": "關閉",
+  "filePreview.title": "預覽 {name}",
+  "filePreview.copy": "複製內容",
+  "filePreview.download": "下載",
+  "filePreview.reveal": "在 Finder 中顯示",
+  "filePreview.close": "關閉",
+  "filePreview.loading": "載入中…",
+  "filePreview.error": "無法開啟檔案",
+  "filePreview.truncated": "只顯示前 1 MB。",
+  "filePreview.copied": "已複製",
+  "filePreview.copyFailed": "複製失敗"
 }
