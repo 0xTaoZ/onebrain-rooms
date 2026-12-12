@@ -728,6 +728,45 @@ pub fn write_entry(
     })
 }
 
+/// One Markdown entry for [`write_entries`].
+pub struct NewEntry {
+    pub rel_path: String,
+    pub content: String,
+    pub summary_line: String,
+}
+
+/// Write several entries and their `MEMORY.md` index lines in one commit, as
+/// an import does: a commit and a scan of the whole brain per entry made a
+/// large import slow and filled the history with one-file commits. Every
+/// path is checked before anything is written.
+pub fn write_entries(
+    dir: &Path,
+    entries: &[NewEntry],
+    author: &str,
+    commit_message: &str,
+) -> Result<(), BrainError> {
+    if entries.is_empty() {
+        return Ok(());
+    }
+    let targets = entries
+        .iter()
+        .map(|entry| inside(dir, &entry.rel_path))
+        .collect::<Result<Vec<_>, _>>()?;
+    let _guard = brain_lock();
+    ensure_brain_locked(dir)?;
+    for (entry, target) in entries.iter().zip(&targets) {
+        if let Some(parent) = target.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(target, &entry.content)?;
+        upsert_memory_index(dir, &entry.rel_path, &entry.summary_line)?;
+    }
+    let mut paths: Vec<String> = entries.iter().map(|e| e.rel_path.clone()).collect();
+    paths.push("MEMORY.md".to_string());
+    commit_paths_locked(dir, Some(author), commit_message, &paths)?;
+    Ok(())
+}
+
 pub fn history(dir: &Path, rel: &str, limit: usize) -> Result<Vec<BrainChange>, BrainError> {
     inside(dir, rel)?;
     Ok(log(dir, limit, Some(rel)))

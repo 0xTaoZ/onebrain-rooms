@@ -199,6 +199,8 @@ pub fn apply_import(
     brain::ensure_brain(brain_dir)?;
     let mut imported_paths = Vec::new();
     let mut skipped_paths = Vec::new();
+    // One commit per source, in the order the sources first appear.
+    let mut batches: Vec<(BrainImportSource, Vec<String>, Vec<brain::NewEntry>)> = Vec::new();
 
     for item in items {
         let trimmed = item.markdown_body.trim();
@@ -209,17 +211,42 @@ pub fn apply_import(
         let (redacted_trimmed, _) = brain_redact::redact(trimmed);
         let (redacted_summary, _) = brain_redact::redact(&item.summary);
         let body = ensure_frontmatter(&redacted_trimmed, &format!("import:{}", item.source.slug()));
-        let author = format!("import:{}", item.source.slug());
-        let commit_msg = format!("import({}): {}", item.source.folder(), item.title);
-        brain::write_entry(
-            brain_dir,
-            &item.target_path,
-            &body,
-            &redacted_summary,
-            &author,
-            &commit_msg,
-        )?;
-        imported_paths.push(item.target_path);
+        let index = match batches
+            .iter()
+            .position(|(source, ..)| *source == item.source)
+        {
+            Some(index) => index,
+            None => {
+                batches.push((item.source, Vec::new(), Vec::new()));
+                batches.len() - 1
+            }
+        };
+        let (_, titles, entries) = &mut batches[index];
+        titles.push(item.title);
+        entries.push(brain::NewEntry {
+            rel_path: item.target_path,
+            content: body,
+            summary_line: redacted_summary,
+        });
+    }
+
+    for (source, titles, entries) in batches {
+        let commit_msg = match titles.as_slice() {
+            [title] => format!("import({}): {title}", source.folder()),
+            _ => format!(
+                "import({}): {} entries\n\n{}",
+                source.folder(),
+                titles.len(),
+                titles
+                    .iter()
+                    .map(|title| format!("- {title}"))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            ),
+        };
+        let author = format!("import:{}", source.slug());
+        brain::write_entries(brain_dir, &entries, &author, &commit_msg)?;
+        imported_paths.extend(entries.into_iter().map(|entry| entry.rel_path));
     }
 
     Ok(BrainImportApplyResponse {
@@ -1233,6 +1260,81 @@ mod tests {
                 .iter()
                 .any(|c| c.message.starts_with("import("))
         );
+    }
+
+    #[test]
+    fn an_import_commits_once_per_source() {
+        let tmp = tempfile::tempdir().unwrap();
+        let brain_dir = tmp.path().join("brain");
+        let item = |path: &str, title: &str, source| BrainImportItem {
+            target_path: path.to_string(),
+            title: title.to_string(),
+            summary: format!("{title} summary"),
+            markdown_body: format!("# {title}\n\nbody"),
+            source,
+        };
+        brain::ensure_brain(&brain_dir).unwrap();
+        let commits_before = git_commit_count(&brain_dir);
+        let res = apply_import(
+            &brain_dir,
+            vec![
+                item("imported/claude/a.md", "A", BrainImportSource::ClaudeCode),
+                item("imported/codex/b.md", "B", BrainImportSource::Codex),
+                item("imported/claude/c.md", "C", BrainImportSource::ClaudeCode),
+                BrainImportItem {
+                    markdown_body: "   ".to_string(),
+                    ..item(
+                        "imported/claude/empty.md",
+                        "E",
+                        BrainImportSource::ClaudeCode,
+                    )
+                },
+            ],
+        )
+        .unwrap();
+        assert_eq!(res.skipped_paths, vec!["imported/claude/empty.md"]);
+        assert_eq!(res.imported_paths.len(), 3);
+        // Two sources, two commits.
+        assert_eq!(git_commit_count(&brain_dir) - commits_before, 2);
+        let index = brain::read(&brain_dir, "MEMORY.md").unwrap();
+        for title in ["A", "B", "C"] {
+            assert!(
+                index.contains(&format!("{title} summary")),
+                "{title} indexed"
+            );
+        }
+        let claude_commit = std::process::Command::new("git")
+            .args([
+                "log",
+                "--format=%an%n%B",
+                "-1",
+                "--",
+                "imported/claude/a.md",
+            ])
+            .current_dir(&brain_dir)
+            .output()
+            .unwrap();
+        let text = String::from_utf8_lossy(&claude_commit.stdout);
+        assert!(
+            text.starts_with("import:claude_code\nimport(claude): 2 entries"),
+            "{text}"
+        );
+        assert!(text.contains("- A") && text.contains("- C"), "{text}");
+    }
+
+    fn git_commit_count(dir: &Path) -> usize {
+        if !dir.join(".git").exists() {
+            return 0;
+        }
+        let out = std::process::Command::new("git")
+            .args(["rev-list", "--count", "HEAD"])
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout)
+            .trim()
+            .parse()
+            .unwrap_or(0)
     }
 
     #[test]
