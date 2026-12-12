@@ -488,5 +488,8 @@
   "chat.screenClear.hidden": "以前のメッセージ {count} 件を非表示",
   "chat.newReplies": "新しい返信 {count} 件",
   "message.forward": "メンバーに転送",
-  "message.forwardTo": "@{name} に渡す"
+  "message.forwardTo": "@{name} に渡す",
+  "chat.round.focus": "このラウンドだけ表示",
+  "chat.round.banner": "このラウンドだけ · {count} 件",
+  "chat.round.exit": "すべて表示"
 }

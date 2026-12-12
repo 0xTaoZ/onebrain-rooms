@@ -488,5 +488,8 @@
   "chat.screenClear.hidden": "이전 메시지 {count}개 숨김",
   "chat.newReplies": "새 답글 {count}개",
   "message.forward": "멤버에게 전달",
-  "message.forwardTo": "@{name}에게 전달"
+  "message.forwardTo": "@{name}에게 전달",
+  "chat.round.focus": "이번 라운드만 보기",
+  "chat.round.banner": "이번 라운드만 · {count}개",
+  "chat.round.exit": "모두 보기"
 }

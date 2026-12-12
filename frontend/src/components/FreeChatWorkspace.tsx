@@ -20,6 +20,7 @@ import {
 } from "@/context/workspace/chatScreenClear";
 import { hideRecoveredRetryNotices } from "@/lib/protocolRetryNotices";
 import { countUnseen, finishedReplyIds } from "@/lib/unseenReplies";
+import { messagesWithReplies, roundMessages } from "@/lib/roundFocus";
 import { useAppScale } from "@/context/AppScaleContext";
 import {
   Plus,
@@ -39,6 +40,7 @@ import {
   Columns2,
   Brain,
   ArrowDown,
+  Focus,
   Forward,
 } from "lucide-react";
 import { ResourceStateNotice } from "@/components/ResourceState";
@@ -313,16 +315,27 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
   // "Clear screen" hides what came before without deleting it. Retry notices
   // whose retry has already replied are dropped too.
   const [chatClearedAt, setChatClearedAt] = useChatClearedAt(activeSessionId);
+  // "Only this round": one question and everything answering it, ignoring
+  // the member filter and the clear point while it is on.
+  const [focusedRoundId, setFocusedRoundId] = useState<string | null>(null);
+  const roundRootIds = useMemo(() => messagesWithReplies(messages), [messages]);
   const {
     visible: displayedMessages,
     hiddenCount: hiddenMessageCount,
   } = useMemo(
     () =>
-      applyChatClear(
-        hideRecoveredRetryNotices(memberFilteredMessages),
-        chatClearedAt,
-      ),
-    [memberFilteredMessages, chatClearedAt],
+      focusedRoundId
+        ? {
+            visible: hideRecoveredRetryNotices(
+              roundMessages(messages, focusedRoundId),
+            ),
+            hiddenCount: 0,
+          }
+        : applyChatClear(
+            hideRecoveredRetryNotices(memberFilteredMessages),
+            chatClearedAt,
+          ),
+    [focusedRoundId, messages, memberFilteredMessages, chatClearedAt],
   );
   const toggleChatScreenClear = useCallback(() => {
     if (chatClearedAt) {
@@ -837,6 +850,60 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
     if (chatAutoFollowRef.current) markRepliesSeen();
   }, [isChatScrolledToBottom, markRepliesSeen]);
 
+  // Entering the round view starts at its question; leaving it returns to
+  // where the reader was, following new messages again if they were.
+  const roundReturnRef = useRef<{ scrollTop: number; follow: boolean } | null>(
+    null,
+  );
+  const roundScrollPendingRef = useRef<"enter" | "exit" | null>(null);
+  const enterRoundFocus = useCallback((messageId: string) => {
+    const element = chatMessagesScrollRef.current;
+    if (!roundReturnRef.current) {
+      roundReturnRef.current = {
+        scrollTop: element?.scrollTop ?? 0,
+        follow: chatAutoFollowRef.current,
+      };
+    }
+    chatAutoFollowRef.current = false;
+    roundScrollPendingRef.current = "enter";
+    setFocusedRoundId(messageId);
+  }, []);
+  const exitRoundFocus = useCallback(() => {
+    chatAutoFollowRef.current = false;
+    roundScrollPendingRef.current = "exit";
+    setFocusedRoundId(null);
+  }, []);
+  useLayoutEffect(() => {
+    const pending = roundScrollPendingRef.current;
+    if (!pending) return;
+    roundScrollPendingRef.current = null;
+    const element = chatMessagesScrollRef.current;
+    if (pending === "enter") {
+      if (element) element.scrollTop = 0;
+      return;
+    }
+    const saved = roundReturnRef.current;
+    roundReturnRef.current = null;
+    if (saved?.follow) {
+      chatAutoFollowRef.current = true;
+      chatEndRef.current?.scrollIntoView({ behavior: "auto", block: "end" });
+    } else if (element && saved) {
+      element.scrollTop = saved.scrollTop;
+    }
+  }, [focusedRoundId]);
+  // Escape leaves the round view, unless the reader is typing.
+  useEffect(() => {
+    if (!focusedRoundId) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("input, textarea, [contenteditable='true']")) return;
+      exitRoundFocus();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [focusedRoundId, exitRoundFocus]);
+
   const jumpToNewReplies = useCallback(() => {
     chatAutoFollowRef.current = true;
     chatEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
@@ -894,6 +961,8 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
     setCopiedMessageId(null);
     setQuotedMessage(null);
     setForwardMenuMessageId(null);
+    setFocusedRoundId(null);
+    roundReturnRef.current = null;
     setSelectedSidebarMemberId(null);
     setStoppingSessionAgentIds({});
   }, [activeSessionId]);
@@ -1144,6 +1213,16 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
           .getElementById(`chat-message-${messageId}`)
           ?.scrollIntoView({ behavior: "smooth", block: "center" });
 
+      // A message outside the round view: leave it to show the message.
+      if (
+        focusedRoundId &&
+        !displayedMessages.some((message) => message.id === messageId)
+      ) {
+        roundReturnRef.current = null;
+        setFocusedRoundId(null);
+        window.requestAnimationFrame(scrollToMessage);
+        return;
+      }
       if (selectedSidebarMemberId) {
         setSelectedSidebarMemberId(null);
         window.requestAnimationFrame(scrollToMessage);
@@ -1151,7 +1230,7 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
       }
       scrollToMessage();
     },
-    [selectedSidebarMemberId],
+    [displayedMessages, focusedRoundId, selectedSidebarMemberId],
   );
 
   // Set when the last undo found files edited after the run; the next click forces it.
@@ -1695,6 +1774,19 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
                 onRetry={() => void refreshMessages()}
               />
             )}
+            {focusedRoundId && (
+              <div className="paper-chat-round sticky top-0 z-10 flex items-center justify-center gap-2 bg-[var(--paper,var(--surface))] py-2 text-[12px] text-[var(--ink-tertiary)]">
+                <Focus className="h-3.5 w-3.5" />
+                <span>{t("chat.round.banner", { count: displayedMessages.length })}</span>
+                <button
+                  type="button"
+                  className="rounded px-1.5 py-0.5 text-[var(--primary)] hover:bg-[var(--surface-2)]"
+                  onClick={exitRoundFocus}
+                >
+                  {t("chat.round.exit")}
+                </button>
+              </div>
+            )}
             {hiddenMessageCount > 0 && (
               <div className="paper-chat-cleared flex items-center justify-center gap-2 py-2 text-[12px] text-[var(--ink-tertiary)]">
                 <span>{t("chat.screenClear.hidden", { count: hiddenMessageCount })}</span>
@@ -1761,7 +1853,25 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
                         </span>
                       )
                     )}
-                    <span className="text-[10px] font-mono text-[var(--ink-tertiary)] ml-auto">
+                    {msg.isUser && roundRootIds.has(msg.id) && focusedRoundId !== msg.id && (
+                      <button
+                        type="button"
+                        onClick={() => enterRoundFocus(msg.id)}
+                        className="paper-round-focus ml-auto flex items-center gap-1 rounded-sm px-1 text-[10px] text-[var(--ink-tertiary)] opacity-0 transition hover:text-[var(--primary)] focus-visible:opacity-100 group-hover/message:opacity-100"
+                        title={t("chat.round.focus")}
+                        aria-label={t("chat.round.focus")}
+                      >
+                        <Focus className="h-3 w-3" />
+                        <span>{t("chat.round.focus")}</span>
+                      </button>
+                    )}
+                    <span
+                      className={`text-[10px] font-mono text-[var(--ink-tertiary)] ${
+                        msg.isUser && roundRootIds.has(msg.id) && focusedRoundId !== msg.id
+                          ? ""
+                          : "ml-auto"
+                      }`}
+                    >
                       {formatMessageTime(msg.time)}
                     </span>
                   </div>

@@ -488,5 +488,8 @@
   "chat.screenClear.hidden": "{count} messages précédents masqués",
   "chat.newReplies": "{count} nouvelles réponses",
   "message.forward": "Transférer à un membre",
-  "message.forwardTo": "À @{name}"
+  "message.forwardTo": "À @{name}",
+  "chat.round.focus": "Seulement ce tour",
+  "chat.round.banner": "Seulement ce tour · {count} messages",
+  "chat.round.exit": "Tout afficher"
 }

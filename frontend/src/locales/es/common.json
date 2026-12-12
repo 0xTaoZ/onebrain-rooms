@@ -488,5 +488,8 @@
   "chat.screenClear.hidden": "{count} mensajes anteriores ocultos",
   "chat.newReplies": "{count} respuestas nuevas",
   "message.forward": "Reenviar a un miembro",
-  "message.forwardTo": "Para @{name}"
+  "message.forwardTo": "Para @{name}",
+  "chat.round.focus": "Solo esta ronda",
+  "chat.round.banner": "Solo esta ronda · {count} mensajes",
+  "chat.round.exit": "Mostrar todo"
 }

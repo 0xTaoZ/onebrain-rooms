@@ -488,5 +488,8 @@
   "chat.screenClear.hidden": "已隱藏 {count} 則較早的訊息",
   "chat.newReplies": "{count} 則新回覆",
   "message.forward": "轉派給成員",
-  "message.forwardTo": "交給 @{name}"
+  "message.forwardTo": "交給 @{name}",
+  "chat.round.focus": "只看這一輪",
+  "chat.round.banner": "只看這一輪 · {count} 則訊息",
+  "chat.round.exit": "顯示全部"
 }

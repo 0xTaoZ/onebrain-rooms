@@ -488,5 +488,8 @@
   "chat.screenClear.hidden": "已隐藏 {count} 条较早的消息",
   "chat.newReplies": "{count} 条新回复",
   "message.forward": "转派给成员",
-  "message.forwardTo": "交给 @{name}"
+  "message.forwardTo": "交给 @{name}",
+  "chat.round.focus": "只看这一轮",
+  "chat.round.banner": "只看这一轮 · {count} 条消息",
+  "chat.round.exit": "显示全部"
 }
