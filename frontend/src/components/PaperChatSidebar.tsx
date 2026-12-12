@@ -13,7 +13,7 @@ const plainPreview = (text: string) =>
 import { QuotaBars, useRuntimeQuota } from './QuotaBars';
 import { openGroupMemberPicker } from '@/lib/teamNavigation';
 import { copyPlainText } from '@/lib/clipboard';
-import { sessionAgentsApi } from '@/lib/api';
+import { sessionAgentsApi, type MemberCliSessions } from '@/lib/api';
 import { projectDisplayName } from '@/lib/projectDisplay';
 import type { Member, Session, SidebarNavigationTarget } from '@/types';
 
@@ -171,7 +171,7 @@ export function PaperChatSidebar({ activePage, workspaceNavigation, onSessionSel
                 <button type="button" className="paper-contact-heading" aria-expanded={selectedMember?.id === member.id} onClick={() => setSelectedMemberId(selectedMember?.id === member.id ? null : member.id)}>
                   <PaperMemberAvatar member={member} /><span><strong>{member.name.replace(/^@/, '')}</strong><small>{modelLabel(member)}</small>{(() => { const quota = quotas.find(item => item.runner === member.runner && item.model_name === member.modelName) ?? quotas.find(item => item.runner === member.runner && !item.model_name) ?? quotas.find(item => item.runner === member.runner); return quota ? <QuotaBars quota={quota} zh={zh} locale={locale} /> : null; })()}</span><span className="paper-contact-expand">{selectedMember?.id === member.id ? '−' : '+'}</span>
                 </button>
-                {selectedMember?.id === member.id && <div className="paper-contact-detail"><span className="paper-status" data-status={member.status}><i />{status(member)}</span><p>{member.roleDetail}</p><button type="button" onClick={() => setEditingMemberId(member.id)}>{zh ? (locale === 'zh-TW' ? `換模型（現在：${modelLabel(member)}）` : `换模型（现在：${modelLabel(member)}）`) : `Change model (now: ${modelLabel(member)})`}</button><ResetContextButton sessionId={activeSessionId} member={member} zh={zh} locale={locale} onDone={showToast} /><MemberActivityHeatmap sessionAgentId={member.id} label={total => (zh ? (locale === 'zh-TW' ? `近半年執行 ${total} 次` : `近半年运行 ${total} 次`) : `${total} runs in the last 6 months`)} /><button type="button" onClick={() => { void copyPlainText(`@${member.name.replace(/^@/, '')} `).then(ok => showToast(ok ? (zh ? (locale === 'zh-TW' ? '已複製成員稱呼，貼上到聊天輸入框即可。' : '已复制成员称呼，粘贴到聊天输入框即可。') : 'Mention copied. Paste it into the composer.') : (zh ? (locale === 'zh-TW' ? '複製失敗，請在輸入框中輸入 @ 選擇成員。' : '复制失败，请在输入框中输入 @ 选择成员。') : 'Could not copy. Type @ in the composer.'))); }}>{zh ? (locale === 'zh-TW' ? '複製 @稱呼' : '复制 @称呼') : 'Copy @mention'}</button></div>}
+                {selectedMember?.id === member.id && <div className="paper-contact-detail"><span className="paper-status" data-status={member.status}><i />{status(member)}</span><p>{member.roleDetail}</p><button type="button" onClick={() => setEditingMemberId(member.id)}>{zh ? (locale === 'zh-TW' ? `換模型（現在：${modelLabel(member)}）` : `换模型（现在：${modelLabel(member)}）`) : `Change model (now: ${modelLabel(member)})`}</button><ResetContextButton sessionId={activeSessionId} member={member} zh={zh} locale={locale} onDone={showToast} /><ResumeCliSessionButton sessionId={activeSessionId} member={member} zh={zh} locale={locale} onDone={showToast} /><MemberActivityHeatmap sessionAgentId={member.id} label={total => (zh ? (locale === 'zh-TW' ? `近半年執行 ${total} 次` : `近半年运行 ${total} 次`) : `${total} runs in the last 6 months`)} /><button type="button" onClick={() => { void copyPlainText(`@${member.name.replace(/^@/, '')} `).then(ok => showToast(ok ? (zh ? (locale === 'zh-TW' ? '已複製成員稱呼，貼上到聊天輸入框即可。' : '已复制成员称呼，粘贴到聊天输入框即可。') : 'Mention copied. Paste it into the composer.') : (zh ? (locale === 'zh-TW' ? '複製失敗，請在輸入框中輸入 @ 選擇成員。' : '复制失败，请在输入框中输入 @ 选择成员。') : 'Could not copy. Type @ in the composer.'))); }}>{zh ? (locale === 'zh-TW' ? '複製 @稱呼' : '复制 @称呼') : 'Copy @mention'}</button></div>}
               </div>)}
               {!membersAsync.loading && !membersAsync.error && !visibleMembers.length && <p className="paper-list-notice">{zh ? (locale === 'zh-TW' ? '群聊還沒有成員，新增後即可分派任務。' : '群聊还没有成员，添加后即可分派任务。') : 'Add a member to this group to assign tasks.'}</p>}
               {activeSessionId && <button type="button" className="paper-manage-members" onClick={() => onNavigate('brain')}>{zh ? (locale === 'zh-TW' ? '共享大腦' : '共享大脑') : 'Shared brain'}</button>}
@@ -190,6 +190,101 @@ export function PaperChatSidebar({ activePage, workspaceNavigation, onSessionSel
  * of resuming its long one, so it is faster and lighter. The chat stays; the
  * member reads it again from the session context. Asks for a second click.
  */
+const sameDir = (a: string | null, b: string | null) =>
+  !!a && !!b && a.replace(/\/+$/, '') === b.replace(/\/+$/, '');
+
+/**
+ * Continue a conversation started in a terminal: lists the member's CLI's
+ * recent conversations (Claude Code or Codex) and points the member at the
+ * one picked, so its next run resumes it.
+ */
+function ResumeCliSessionButton({ sessionId, member, zh, locale, onDone }: {
+  sessionId: string | null;
+  member: Member;
+  zh: boolean;
+  locale: string;
+  onDone: (message: string, tone?: 'error') => void;
+}) {
+  const [list, setList] = useState<MemberCliSessions | null>(null);
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const tw = locale === 'zh-TW';
+  if (!sessionId) return null;
+  const running = member.status === 'run';
+  const name = member.name.replace(/^@/, '');
+  const say = (zhTw: string, zhCn: string, en: string) => (zh ? (tw ? zhTw : zhCn) : en);
+  const load = async () => {
+    setOpen(true);
+    setList(null);
+    try {
+      setList(await sessionAgentsApi.cliSessions(sessionId, member.id));
+    } catch (err) {
+      setOpen(false);
+      onDone(err instanceof Error ? err.message : String(err), 'error');
+    }
+  };
+  const resume = async (id: string) => {
+    setBusy(true);
+    try {
+      await sessionAgentsApi.resumeCliSession(sessionId, member.id, id);
+      setOpen(false);
+      onDone(say(`${name} 下一輪會接著這段終端機對話。`, `${name} 下一轮会接着这段终端对话。`, `${name}'s next run continues that terminal conversation.`));
+    } catch (err) {
+      onDone(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <button
+        type="button"
+        className="paper-resume-cli"
+        disabled={running}
+        title={running
+          ? say('成員執行中，結束後才能接續', '成员运行中，结束后才能接续', 'The member is running; try after it finishes')
+          : say('從 Claude Code 或 Codex 在終端機的對話接著做', '从 Claude Code 或 Codex 在终端的对话接着做', 'Pick up a Claude Code or Codex conversation from the terminal')}
+        onClick={() => (open ? setOpen(false) : void load())}
+      >
+        {say('接續終端機對話', '接续终端对话', 'Continue a terminal conversation')}
+      </button>
+      {open && (
+        <div className="paper-resume-cli-list" role="listbox" aria-label={say('終端機對話', '终端对话', 'Terminal conversations')}>
+          {list === null ? (
+            <p>{say('讀取中…', '读取中…', 'Loading…')}</p>
+          ) : list.source === null ? (
+            <p>{say('這位成員使用的 CLI 不支援接續。', '这位成员使用的 CLI 不支持接续。', "This member's CLI cannot continue conversations.")}</p>
+          ) : list.sessions.length === 0 ? (
+            <p>{say('找不到最近的對話。', '找不到最近的对话。', 'No recent conversations.')}</p>
+          ) : (
+            list.sessions.map(item => {
+              const elsewhere = item.source === 'claude_code' && item.cwd !== null && !sameDir(item.cwd, list.workspace_path);
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="option"
+                  aria-selected={false}
+                  disabled={busy}
+                  title={item.cwd ?? undefined}
+                  onClick={() => void resume(item.id)}
+                >
+                  <span>{item.title}</span>
+                  <small>
+                    {new Date(item.updated_at).toLocaleString()}
+                    {item.cwd ? ` · ${item.cwd}` : ''}
+                    {elsewhere ? say('（不同目錄）', '（不同目录）', ' (other folder)') : ''}
+                  </small>
+                </button>
+              );
+            })
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
 function ResetContextButton({ sessionId, member, zh, locale, onDone }: {
   sessionId: string | null;
   member: Member;

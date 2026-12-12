@@ -1847,7 +1847,45 @@ export const sessionAgentsApi = {
     );
     await handleApiResponse<void>(r);
   },
+  cliSessions: async (
+    sessionId: string,
+    sessionAgentId: string,
+  ): Promise<MemberCliSessions> => {
+    const r = await makeRequest(
+      `/api/chat/sessions/${encodeURIComponent(sessionId)}/agents/${encodeURIComponent(
+        sessionAgentId,
+      )}/cli-sessions`,
+    );
+    return handleApiResponse<MemberCliSessions>(r);
+  },
+  resumeCliSession: async (
+    sessionId: string,
+    sessionAgentId: string,
+    id: string,
+  ): Promise<void> => {
+    const r = await makeRequest(
+      `/api/chat/sessions/${encodeURIComponent(sessionId)}/agents/${encodeURIComponent(
+        sessionAgentId,
+      )}/resume-cli-session`,
+      { method: "POST", body: JSON.stringify({ id }) },
+    );
+    await handleApiResponse<void>(r);
+  },
 };
+
+export interface CliSession {
+  source: "claude_code" | "codex";
+  id: string;
+  cwd: string | null;
+  title: string;
+  updated_at: string;
+}
+
+export interface MemberCliSessions {
+  source: "claude_code" | "codex" | null;
+  workspace_path: string | null;
+  sessions: CliSession[];
+}
 
 // -----------------------------------------------------------------------------
 // Skills

@@ -12,6 +12,7 @@ pub mod chat_history_file;
 pub mod chat_runner;
 pub mod chat_runtime_outbox;
 pub mod cli_config;
+pub mod cli_sessions;
 pub mod config;
 pub mod container;
 pub mod events;

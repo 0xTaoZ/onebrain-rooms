@@ -68,6 +68,14 @@ pub fn router(deployment: &DeploymentImpl) -> Router<DeploymentImpl> {
             "/agents/{session_agent_id}/reset-context",
             axum::routing::post(sessions::reset_session_agent_context),
         )
+        .route(
+            "/agents/{session_agent_id}/cli-sessions",
+            get(sessions::list_member_cli_sessions),
+        )
+        .route(
+            "/agents/{session_agent_id}/resume-cli-session",
+            axum::routing::post(sessions::resume_member_cli_session),
+        )
         .route("/queue", get(queues::list_session_queue))
         .route(
             "/queue/{queue_id}",
