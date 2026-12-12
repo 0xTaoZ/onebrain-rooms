@@ -494,5 +494,10 @@
   "chat.round.exit": "すべて表示",
   "message.saveToBrain": "チームの記憶に保存",
   "message.savedToBrainShort": "チームの記憶に保存済み",
-  "message.savedToBrain": "チームの記憶に保存しました：{path}"
+  "message.savedToBrain": "チームの記憶に保存しました：{path}",
+  "snippet.title": "テンプレート",
+  "snippet.none": "一致するテンプレートはありません",
+  "snippet.delete": "テンプレートを削除",
+  "snippet.saveHint": "追加：/save 名前 内容",
+  "snippet.saved": "テンプレート /{name} を保存しました"
 }

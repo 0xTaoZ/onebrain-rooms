@@ -494,5 +494,10 @@
   "chat.round.exit": "显示全部",
   "message.saveToBrain": "收录到共享大脑",
   "message.savedToBrainShort": "已收录到共享大脑",
-  "message.savedToBrain": "已收录到共享大脑：{path}"
+  "message.savedToBrain": "已收录到共享大脑：{path}",
+  "snippet.title": "指令模板",
+  "snippet.none": "没有匹配的模板",
+  "snippet.delete": "删除模板",
+  "snippet.saveHint": "新增：/save 名称 内容",
+  "snippet.saved": "已保存模板 /{name}"
 }

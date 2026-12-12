@@ -494,5 +494,10 @@
   "chat.round.exit": "Mostrar todo",
   "message.saveToBrain": "Guardar en la memoria del equipo",
   "message.savedToBrainShort": "Guardado en la memoria del equipo",
-  "message.savedToBrain": "Guardado en la memoria del equipo: {path}"
+  "message.savedToBrain": "Guardado en la memoria del equipo: {path}",
+  "snippet.title": "Plantillas",
+  "snippet.none": "Ninguna plantilla coincide",
+  "snippet.delete": "Eliminar plantilla",
+  "snippet.saveHint": "Añadir: /save nombre texto",
+  "snippet.saved": "Plantilla /{name} guardada"
 }

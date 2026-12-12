@@ -494,5 +494,10 @@
   "chat.round.exit": "모두 보기",
   "message.saveToBrain": "팀 브레인에 저장",
   "message.savedToBrainShort": "팀 브레인에 저장됨",
-  "message.savedToBrain": "팀 브레인에 저장했습니다: {path}"
+  "message.savedToBrain": "팀 브레인에 저장했습니다: {path}",
+  "snippet.title": "템플릿",
+  "snippet.none": "일치하는 템플릿이 없습니다",
+  "snippet.delete": "템플릿 삭제",
+  "snippet.saveHint": "추가: /save 이름 내용",
+  "snippet.saved": "템플릿 /{name} 저장됨"
 }

@@ -494,5 +494,10 @@
   "chat.round.exit": "Show all",
   "message.saveToBrain": "Save to Team brain",
   "message.savedToBrainShort": "Saved to Team brain",
-  "message.savedToBrain": "Saved to Team brain: {path}"
+  "message.savedToBrain": "Saved to Team brain: {path}",
+  "snippet.title": "Templates",
+  "snippet.none": "No matching template",
+  "snippet.delete": "Delete template",
+  "snippet.saveHint": "Save one: /save name text",
+  "snippet.saved": "Saved template /{name}"
 }

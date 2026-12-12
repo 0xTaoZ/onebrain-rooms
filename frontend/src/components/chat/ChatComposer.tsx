@@ -22,6 +22,15 @@ import {
 } from 'lucide-react';
 
 import { ResourceStateNotice } from '@/components/ResourceState';
+import {
+  deleteSnippet,
+  filterSnippets,
+  loadSnippets,
+  parseSaveCommand,
+  saveSnippet,
+  slashQueryOf,
+  type PromptSnippet,
+} from '@/lib/promptSnippets';
 import { CommandTooltip } from '@/shortcuts/CommandTooltip';
 import {
   useCommandHandler,
@@ -190,6 +199,21 @@ const ChatComposerComponent: React.FC<ChatComposerProps> = ({
   // The handle typed after `@`; null when the picker was opened by its button.
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const pickerMembers = filterMentionMembers(members, mentionQuery);
+  // Prompt templates: a draft that is just `/name` lists matching ones.
+  const [snippets, setSnippets] = useState<PromptSnippet[]>(() =>
+    loadSnippets(
+      document.documentElement.lang === 'zh-Hans'
+        ? 'zh'
+        : document.documentElement.lang,
+    ),
+  );
+  const [snippetIndex, setSnippetIndex] = useState(0);
+  const [snippetMenuDismissed, setSnippetMenuDismissed] = useState(false);
+  const slashQuery = slashQueryOf(inputText);
+  const snippetMatches =
+    slashQuery === null ? [] : filterSnippets(snippets, slashQuery);
+  const isSnippetMenuOpen =
+    slashQuery !== null && !snippetMenuDismissed && !isMemberPickerOpen;
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const memberPickerRef = useRef<HTMLDivElement>(null);
@@ -398,8 +422,28 @@ const ChatComposerComponent: React.FC<ChatComposerProps> = ({
     }
   };
 
+  const applySnippet = (snippet: PromptSnippet) => {
+    setDraft(snippet.body);
+    setSnippetIndex(0);
+    requestAnimationFrame(() => {
+      const textarea = textareaRef.current;
+      if (!textarea) return;
+      textarea.focus();
+      textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+      resizeChatTextarea(textarea);
+    });
+  };
+
   const submit = async () => {
     if (isSubmitting || (!inputText.trim() && files.length === 0)) return;
+    // `/save name text` keeps a template instead of sending anything.
+    const saved = parseSaveCommand(inputText);
+    if (saved) {
+      setSnippets((current) => saveSnippet(current, saved.name, saved.body));
+      setDraft('');
+      onShowToast(t('snippet.saved', { name: saved.name }));
+      return;
+    }
     const submittedSessionId = sessionId;
     const submissionId = submissionIdRef.current + 1;
     submissionIdRef.current = submissionId;
@@ -431,6 +475,29 @@ const ChatComposerComponent: React.FC<ChatComposerProps> = ({
     if (isImeComposingKey(event)) return;
     if (event.key === 'Tab' && event.shiftKey) return;
     if (preventTabFocusChange(event)) return;
+
+    if (isSnippetMenuOpen && snippetMatches.length > 0) {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        const step = event.key === 'ArrowDown' ? 1 : -1;
+        setSnippetIndex(
+          (current) =>
+            (current + step + snippetMatches.length) % snippetMatches.length,
+        );
+        return;
+      }
+      if ((event.key === 'Enter' && !event.shiftKey) || event.key === 'Tab') {
+        event.preventDefault();
+        const snippet = snippetMatches[snippetIndex] ?? snippetMatches[0];
+        if (snippet) applySnippet(snippet);
+        return;
+      }
+    }
+    if (isSnippetMenuOpen && event.key === 'Escape') {
+      event.preventDefault();
+      setSnippetMenuDismissed(true);
+      return;
+    }
 
     if (isMemberPickerOpen) {
       if (event.key === 'ArrowDown') {
@@ -548,6 +615,59 @@ const ChatComposerComponent: React.FC<ChatComposerProps> = ({
           isPlanMode ? 'plan-mode-input-active' : ''
         }`}
       >
+        {isSnippetMenuOpen && (
+          <div
+            role="listbox"
+            className="paper-snippet-menu absolute bottom-full left-0 z-20 mb-2 w-72 rounded-lg border border-[var(--hairline-strong)] bg-[var(--surface-3)] p-1"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="px-2 py-1.5 text-[9px] font-semibold uppercase tracking-wider text-[var(--ink-tertiary)]">
+              {t('snippet.title')}
+            </div>
+            {snippetMatches.length === 0 ? (
+              <div className="px-2 py-1.5 text-[10px] text-[var(--ink-tertiary)]">
+                {t('snippet.none')}
+              </div>
+            ) : (
+              snippetMatches.map((snippet, index) => (
+                <div
+                  key={snippet.name}
+                  role="option"
+                  aria-selected={index === snippetIndex}
+                  onMouseEnter={() => setSnippetIndex(index)}
+                  onClick={() => applySnippet(snippet)}
+                  className={`group/snippet flex cursor-pointer items-start gap-2 rounded-md px-2 py-1.5 ${
+                    index === snippetIndex
+                      ? 'bg-[color-mix(in_srgb,var(--primary)_24%,var(--surface-3))]'
+                      : 'hover:bg-[color-mix(in_srgb,var(--primary)_12%,var(--surface-3))]'
+                  }`}
+                >
+                  <span className="shrink-0 font-mono text-[11px] font-semibold text-[var(--ink)]">
+                    /{snippet.name}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-[10px] text-[var(--ink-tertiary)]">
+                    {snippet.body}
+                  </span>
+                  <button
+                    type="button"
+                    className="shrink-0 rounded px-1 text-[10px] text-[var(--ink-tertiary)] opacity-0 hover:text-[var(--ink)] group-hover/snippet:opacity-100"
+                    title={t('snippet.delete')}
+                    aria-label={t('snippet.delete')}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setSnippets((current) => deleteSnippet(current, snippet.name));
+                    }}
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              ))
+            )}
+            <div className="border-t border-[var(--hairline)] px-2 pt-1.5 pb-1 text-[10px] text-[var(--ink-tertiary)]">
+              {t('snippet.saveHint')}
+            </div>
+          </div>
+        )}
         <input
           ref={fileInputRef}
           type="file"
@@ -574,6 +694,8 @@ const ChatComposerComponent: React.FC<ChatComposerProps> = ({
             const cursor = event.target.selectionStart ?? nextValue.length;
             setDraft(nextValue);
             resizeChatTextarea(event.target);
+            setSnippetMenuDismissed(false);
+            setSnippetIndex(0);
             // Follow the `@` word at the cursor; close once it ends or names
             // no member (such as @all), so Enter sends instead of inserting
             // the first member.

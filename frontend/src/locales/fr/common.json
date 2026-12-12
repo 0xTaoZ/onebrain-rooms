@@ -494,5 +494,10 @@
   "chat.round.exit": "Tout afficher",
   "message.saveToBrain": "Enregistrer dans la mémoire d’équipe",
   "message.savedToBrainShort": "Enregistré dans la mémoire d’équipe",
-  "message.savedToBrain": "Enregistré dans la mémoire d’équipe : {path}"
+  "message.savedToBrain": "Enregistré dans la mémoire d’équipe : {path}",
+  "snippet.title": "Modèles",
+  "snippet.none": "Aucun modèle correspondant",
+  "snippet.delete": "Supprimer le modèle",
+  "snippet.saveHint": "En ajouter : /save nom texte",
+  "snippet.saved": "Modèle /{name} enregistré"
 }
