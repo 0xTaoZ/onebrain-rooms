@@ -2,6 +2,7 @@
   "shortcuts.command.commandPalette.open": "Ouvrir la palette de commandes",
   "shortcuts.command.shortcuts.help.open": "Aide des raccourcis",
   "shortcuts.command.sidebar.right.toggle": "Afficher ou masquer la barre latérale droite",
+  "shortcuts.command.chat.screen.clear": "Effacer l'écran",
   "shortcuts.command.shortcuts.settings.open": "Ouvrir les paramètres des raccourcis",
   "shortcuts.command.agent-runtime.sidebar.toggle": "Afficher ou masquer la navigation des agents",
   "shortcuts.command.project.create": "Créer un projet",

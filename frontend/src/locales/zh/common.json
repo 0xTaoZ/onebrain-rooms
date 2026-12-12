@@ -482,5 +482,8 @@
   "message.undoRunForce": "覆盖并撤销",
   "composerChatMode": "聊天",
   "composerWorkMode": "工作：先出计划",
-  "message.handedTo": "交给了"
+  "message.handedTo": "交给了",
+  "chat.screenClear.action": "清除画面",
+  "chat.screenClear.restore": "显示先前消息",
+  "chat.screenClear.hidden": "已隐藏 {count} 条较早的消息"
 }

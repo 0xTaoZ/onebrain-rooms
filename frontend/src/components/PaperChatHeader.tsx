@@ -1,11 +1,11 @@
-import { Activity, Brain, CalendarClock, Database, History, PanelRight, Users } from 'lucide-react';
+import { Activity, Brain, CalendarClock, Database, Eraser, History, ListRestart, PanelRight, Users } from 'lucide-react';
 import { useWorkspace } from '@/context/WorkspaceContext';
 import { openGroupMemberPicker } from '@/lib/teamNavigation';
 import { openAppPanel } from './AppPanels';
 import { useRuntimeQuota } from './QuotaBars';
 
-export function PaperChatHeader({ filesOpen, filesAvailable, onToggleFiles }: { filesOpen: boolean; filesAvailable: boolean; onToggleFiles: () => void }) {
-  const { sessions, activeSessionId, members, membersAsync, locale } = useWorkspace();
+export function PaperChatHeader({ filesOpen, filesAvailable, onToggleFiles, screenCleared, onToggleScreenClear }: { filesOpen: boolean; filesAvailable: boolean; onToggleFiles: () => void; screenCleared: boolean; onToggleScreenClear: () => void }) {
+  const { sessions, activeSessionId, members, membersAsync, locale, t } = useWorkspace();
   const quotas = useRuntimeQuota();
   const zh = (locale === 'zh' || locale === 'zh-TW');
   const session = sessions.find(item => item.id === activeSessionId);
@@ -59,6 +59,7 @@ export function PaperChatHeader({ filesOpen, filesAvailable, onToggleFiles }: { 
       {tool(zh ? (locale === 'zh-TW' ? '共享大腦' : '共享大脑') : 'Shared brain', () => openAppPanel('brain'), <Brain size={20} />)}
       {tool(zh ? (locale === 'zh-TW' ? '定時任務' : '定时任务') : 'Schedules', () => openAppPanel('schedules'), <CalendarClock size={20} />)}
       {tool(zh ? (locale === 'zh-TW' ? '活動記錄' : '活动记录') : 'Activity log', () => openAppPanel('activity'), <History size={20} />)}
+      {tool(screenCleared ? t('chat.screenClear.restore') : t('chat.screenClear.action'), onToggleScreenClear, screenCleared ? <ListRestart size={20} /> : <Eraser size={20} />)}
       <span className="paper-chat-actions-divider" aria-hidden="true" />
       {tool(zh ? (locale === 'zh-TW' ? '新增成員' : '添加成员') : 'Add members', openGroupMemberPicker, <Users size={20} />)}
       <button type="button" className="paper-icon-button" aria-label={zh ? (locale === 'zh-TW' ? '檔案與變更' : '文件与变更') : 'Files and changes'} disabled={!filesAvailable} title={filesAvailable ? (zh ? (locale === 'zh-TW' ? '檔案與變更' : '文件与变更') : 'Files and changes') : (zh ? (locale === 'zh-TW' ? '請放大視窗檢視檔案與變更' : '请放大窗口查看文件与变更') : 'Widen the window to view files and changes')} aria-pressed={filesOpen} onClick={onToggleFiles}><PanelRight size={20} /></button>

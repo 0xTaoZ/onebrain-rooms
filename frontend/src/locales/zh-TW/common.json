@@ -482,5 +482,8 @@
   "message.undoRunForce": "覆蓋並復原",
   "composerChatMode": "聊天",
   "composerWorkMode": "工作：先出計畫",
-  "message.handedTo": "交給了"
+  "message.handedTo": "交給了",
+  "chat.screenClear.action": "清除畫面",
+  "chat.screenClear.restore": "顯示先前訊息",
+  "chat.screenClear.hidden": "已隱藏 {count} 則較早的訊息"
 }

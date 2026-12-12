@@ -482,5 +482,8 @@
   "message.undoRunForce": "上書きして元に戻す",
   "composerChatMode": "チャット",
   "composerWorkMode": "作業：先に計画",
-  "message.handedTo": "引き継ぎ先"
+  "message.handedTo": "引き継ぎ先",
+  "chat.screenClear.action": "画面をクリア",
+  "chat.screenClear.restore": "以前のメッセージを表示",
+  "chat.screenClear.hidden": "以前のメッセージ {count} 件を非表示"
 }

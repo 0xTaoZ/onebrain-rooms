@@ -482,5 +482,8 @@
   "message.undoRunForce": "Écraser et annuler",
   "composerChatMode": "Discussion",
   "composerWorkMode": "Travail : plan d'abord",
-  "message.handedTo": "transmis à"
+  "message.handedTo": "transmis à",
+  "chat.screenClear.action": "Effacer l'écran",
+  "chat.screenClear.restore": "Afficher les messages précédents",
+  "chat.screenClear.hidden": "{count} messages précédents masqués"
 }

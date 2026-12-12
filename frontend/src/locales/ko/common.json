@@ -482,5 +482,8 @@
   "message.undoRunForce": "덮어쓰고 되돌리기",
   "composerChatMode": "채팅",
   "composerWorkMode": "작업: 먼저 계획",
-  "message.handedTo": "넘김:"
+  "message.handedTo": "넘김:",
+  "chat.screenClear.action": "화면 지우기",
+  "chat.screenClear.restore": "이전 메시지 보기",
+  "chat.screenClear.hidden": "이전 메시지 {count}개 숨김"
 }

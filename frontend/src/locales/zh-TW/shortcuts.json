@@ -2,6 +2,7 @@
   "shortcuts.command.commandPalette.open": "開啟命令面板",
   "shortcuts.command.shortcuts.help.open": "快捷鍵幫助",
   "shortcuts.command.sidebar.right.toggle": "切換右側欄",
+  "shortcuts.command.chat.screen.clear": "清除畫面",
   "shortcuts.command.shortcuts.settings.open": "開啟快捷鍵設定",
   "shortcuts.command.agent-runtime.sidebar.toggle": "切換 Agent 導覽",
   "shortcuts.command.project.create": "建立專案",

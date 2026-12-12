@@ -482,5 +482,8 @@
   "message.undoRunForce": "Sobrescribir y deshacer",
   "composerChatMode": "Chat",
   "composerWorkMode": "Trabajo: primero el plan",
-  "message.handedTo": "pasado a"
+  "message.handedTo": "pasado a",
+  "chat.screenClear.action": "Limpiar pantalla",
+  "chat.screenClear.restore": "Mostrar mensajes anteriores",
+  "chat.screenClear.hidden": "{count} mensajes anteriores ocultos"
 }

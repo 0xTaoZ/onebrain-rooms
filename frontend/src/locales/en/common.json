@@ -482,5 +482,8 @@
   "message.undoRunForce": "Overwrite and undo",
   "composerChatMode": "Chat",
   "composerWorkMode": "Work: plan first",
-  "message.handedTo": "handed to"
+  "message.handedTo": "handed to",
+  "chat.screenClear.action": "Clear screen",
+  "chat.screenClear.restore": "Show earlier messages",
+  "chat.screenClear.hidden": "{count} earlier messages hidden"
 }

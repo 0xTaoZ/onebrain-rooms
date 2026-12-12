@@ -13,6 +13,11 @@ import React, {
   useLayoutEffect,
 } from "react";
 import { useWorkspace } from "@/context/WorkspaceContext";
+import {
+  applyChatClear,
+  chatClearPoint,
+  useChatClearedAt,
+} from "@/context/workspace/chatScreenClear";
 import { useAppScale } from "@/context/AppScaleContext";
 import {
   Plus,
@@ -268,7 +273,7 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
   const mainAgentHandle =
     mainAgentName ?? sidebarMembers[0]?.name ?? "@agent";
   const normalizedMainAgentHandle = normalizeMentionHandle(mainAgentHandle);
-  const displayedMessages = selectedSidebarMember
+  const memberFilteredMessages = selectedSidebarMember
     ? messages.filter((message) => {
         if (!message.isUser) {
           return message.sessionAgentId
@@ -293,6 +298,23 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
         );
       })
     : messages;
+  // "Clear screen" hides what came before without deleting it.
+  const [chatClearedAt, setChatClearedAt] = useChatClearedAt(activeSessionId);
+  const {
+    visible: displayedMessages,
+    hiddenCount: hiddenMessageCount,
+  } = useMemo(
+    () => applyChatClear(memberFilteredMessages, chatClearedAt),
+    [memberFilteredMessages, chatClearedAt],
+  );
+  const toggleChatScreenClear = useCallback(() => {
+    if (chatClearedAt) {
+      setChatClearedAt(null);
+      return;
+    }
+    const point = chatClearPoint(messages);
+    if (point) setChatClearedAt(point);
+  }, [chatClearedAt, messages, setChatClearedAt]);
   const compareGroupsBySourceId = useMemo(
     () => buildCompareReplyGroups(displayedMessages),
     [displayedMessages],
@@ -547,6 +569,12 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
   useShortcutScope('session-workspace', {
     active: Boolean(activeSessionId),
     rootRef: workspaceRootRef,
+  });
+  // Global scope so it also works while typing in the chat box.
+  useCommandHandler('chat.screen.clear', {
+    scope: "global",
+    enabled: Boolean(activeSessionId),
+    execute: toggleChatScreenClear,
   });
   useCommandHandler('sidebar.right.toggle', {
     scope: "page",
@@ -1513,7 +1541,7 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
           </div>
         </div>
       )}
-      {theme === "paper" && <PaperChatHeader filesAvailable={canFitRelatedFiles} filesOpen={isRelatedFilesOpen} onToggleFiles={() => setIsRelatedFilesOpen(value => !value)} />}
+      {theme === "paper" && <PaperChatHeader filesAvailable={canFitRelatedFiles} filesOpen={isRelatedFilesOpen} onToggleFiles={() => setIsRelatedFilesOpen(value => !value)} screenCleared={Boolean(chatClearedAt)} onToggleScreenClear={toggleChatScreenClear} />}
       <div
         data-paper-chat-grid={theme === "paper" ? "true" : undefined}
         style={
@@ -1601,7 +1629,19 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
                 onRetry={() => void refreshMessages()}
               />
             )}
-            {displayedMessages.length === 0 && activeSessionId && sessionsAsync.source === "api" && (
+            {hiddenMessageCount > 0 && (
+              <div className="paper-chat-cleared flex items-center justify-center gap-2 py-2 text-[12px] text-[var(--ink-tertiary)]">
+                <span>{t("chat.screenClear.hidden", { count: hiddenMessageCount })}</span>
+                <button
+                  type="button"
+                  className="rounded px-1.5 py-0.5 text-[var(--primary)] hover:bg-[var(--surface-2)]"
+                  onClick={() => setChatClearedAt(null)}
+                >
+                  {t("chat.screenClear.restore")}
+                </button>
+              </div>
+            )}
+            {displayedMessages.length === 0 && hiddenMessageCount === 0 && activeSessionId && sessionsAsync.source === "api" && (
               <EmptyChatExamples
                 sessionId={activeSessionId}
                 memberNames={members.map((member) => member.name.replace(/^@/, ""))}

@@ -2,6 +2,7 @@
   "shortcuts.command.commandPalette.open": "Abrir la paleta de comandos",
   "shortcuts.command.shortcuts.help.open": "Ayuda de atajos",
   "shortcuts.command.sidebar.right.toggle": "Alternar la barra lateral derecha",
+  "shortcuts.command.chat.screen.clear": "Limpiar pantalla",
   "shortcuts.command.shortcuts.settings.open": "Abrir la configuración de atajos",
   "shortcuts.command.agent-runtime.sidebar.toggle": "Alternar la navegación de agentes",
   "shortcuts.command.project.create": "Crear proyecto",

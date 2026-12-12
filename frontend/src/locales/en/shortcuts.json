@@ -2,6 +2,7 @@
   "shortcuts.command.commandPalette.open": "Open command palette",
   "shortcuts.command.shortcuts.help.open": "Shortcut help",
   "shortcuts.command.sidebar.right.toggle": "Toggle right sidebar",
+  "shortcuts.command.chat.screen.clear": "Clear screen",
   "shortcuts.command.shortcuts.settings.open": "Open keyboard shortcut settings",
   "shortcuts.command.agent-runtime.sidebar.toggle": "Toggle agent navigation",
   "shortcuts.command.project.create": "Create project",
