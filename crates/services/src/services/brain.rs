@@ -765,15 +765,24 @@ pub fn write_entries(
     let _guard = brain_lock();
     ensure_brain_locked(dir)?;
     // What each file held before (None: it did not exist), first write wins.
+    // Only a missing file counts as absent: one that exists but cannot be
+    // read stops the import here, before anything is written, since undoing
+    // the batch would otherwise delete it.
     let mut originals: Vec<(PathBuf, Option<Vec<u8>>)> = Vec::new();
-    let mut remember = |path: &Path| {
+    let mut remember = |path: &Path| -> Result<(), BrainError> {
         if !originals.iter().any(|(seen, _)| seen == path) {
-            originals.push((path.to_path_buf(), std::fs::read(path).ok()));
+            let original = match std::fs::read(path) {
+                Ok(bytes) => Some(bytes),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                Err(error) => return Err(error.into()),
+            };
+            originals.push((path.to_path_buf(), original));
         }
+        Ok(())
     };
-    remember(&dir.join("MEMORY.md"));
+    remember(&dir.join("MEMORY.md"))?;
     for target in &targets {
-        remember(target);
+        remember(target)?;
     }
     let written =
         entries
@@ -929,6 +938,46 @@ mod tests {
         );
         let status = git(&dir, &["status", "--porcelain"], None).unwrap();
         assert!(status.trim().is_empty(), "{status}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_file_stops_the_batch_and_is_kept() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("brain");
+        ensure_brain(&dir).unwrap();
+        let locked = dir.join("imported/locked.md");
+        std::fs::create_dir_all(locked.parent().unwrap()).unwrap();
+        std::fs::write(&locked, "keep me\n").unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o200)).unwrap();
+        if std::fs::read(&locked).is_ok() {
+            // Running as root: permissions cannot make the file unreadable.
+            return;
+        }
+        // Writing the second entry fails, which would undo the batch.
+        std::fs::create_dir_all(dir.join("imported/blocked.md")).unwrap();
+        let entry = |rel: &str| NewEntry {
+            rel_path: rel.to_string(),
+            content: format!("# {rel}\n"),
+            summary_line: format!("{rel} summary"),
+        };
+
+        let result = write_entries(
+            &dir,
+            &[
+                entry("imported/locked.md"),
+                entry("imported/first.md"),
+                entry("imported/blocked.md"),
+            ],
+            "import:test",
+            "import",
+        );
+
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert!(result.is_err());
+        assert_eq!(std::fs::read_to_string(&locked).unwrap(), "keep me\n");
+        assert!(!dir.join("imported/first.md").exists(), "nothing was written");
     }
 
     #[test]
