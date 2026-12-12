@@ -1041,6 +1041,27 @@ impl ChatRunner {
         snapshot
     }
 
+    /// The error to show for a finished run. A failed run always shows it. A
+    /// run that exited cleanly but said nothing shows it too: a CLI can report
+    /// a failed turn (an unsupported model, say) and still exit with 0, and
+    /// the error then says more than "completed without output".
+    pub(super) fn visible_run_error<'a>(
+        completion_status: RunCompletionStatus,
+        error_content: &'a str,
+        latest_assistant: &str,
+    ) -> Option<&'a str> {
+        if error_content.trim().is_empty() {
+            return None;
+        }
+        match completion_status {
+            RunCompletionStatus::Failed => Some(error_content),
+            RunCompletionStatus::Succeeded if latest_assistant.trim().is_empty() => {
+                Some(error_content)
+            }
+            _ => None,
+        }
+    }
+
     fn reconcile_run_stream_state_from_history(
         state: &mut RunStreamStateSnapshot,
         history: &[LogMsg],
@@ -1795,8 +1816,12 @@ impl ChatRunner {
                             })
                             .await
                             {
-                                Ok(Err(err)) => tracing::warn!(run_id = %run_id, error = %err, "failed to commit team brain changes"),
-                                Err(err) => tracing::warn!(run_id = %run_id, error = %err, "team brain commit task failed"),
+                                Ok(Err(err)) => {
+                                    tracing::warn!(run_id = %run_id, error = %err, "failed to commit team brain changes")
+                                }
+                                Err(err) => {
+                                    tracing::warn!(run_id = %run_id, error = %err, "team brain commit task failed")
+                                }
                                 Ok(Ok(_)) => {}
                             }
                         }
@@ -1965,14 +1990,11 @@ impl ChatRunner {
                             meta["protocol_retry"] = protocol_retry_meta.clone();
                         }
 
-                        let visible_error_content =
-                            if matches!(completion_status, RunCompletionStatus::Failed)
-                                && !error_content.is_empty()
-                            {
-                                Some(error_content.as_str())
-                            } else {
-                                None
-                            };
+                        let visible_error_content = Self::visible_run_error(
+                            completion_status,
+                            &error_content,
+                            &latest_assistant,
+                        );
 
                         if let Some(visible_error_content) = visible_error_content {
                             let summary: String = visible_error_content.chars().take(200).collect();
@@ -2379,7 +2401,7 @@ impl ChatRunner {
                                         "mentions": [agent_name],
                                     }));
                                     let retry_message = ChatMessage {
-            client_op_key: None,
+                                        client_op_key: None,
                                         id: source_message_id,
                                         session_id,
                                         sender_type: ChatSenderType::System,
@@ -2447,12 +2469,10 @@ impl ChatRunner {
                             } else {
                                 latest_assistant.as_str()
                             };
-                            if let Some(signal) =
-                                executors::logs::api_errors::classify_limit_signal(
-                                    error_type.as_ref(),
-                                    signal_text,
-                                )
-                            {
+                            if let Some(signal) = executors::logs::api_errors::classify_limit_signal(
+                                error_type.as_ref(),
+                                signal_text,
+                            ) {
                                 let _ = db::models::runtime_quota_state::RuntimeQuotaState::record_limit_hit(
                                     &db.pool,
                                     &effective_runner_key,
@@ -2504,17 +2524,15 @@ impl ChatRunner {
                                     }
                                     let quotas =
                                         crate::services::quota::all_quotas_with_db(&db.pool).await;
-                                    if let Some(next_target) =
-                                        failover::pick_next_failover_target(
-                                            failover_ctx.effective_runner,
-                                            failover_ctx.effective_model.as_deref(),
-                                            cfg,
-                                            &quotas,
-                                            &tried_keys,
-                                            false,
-                                            finished_at.timestamp(),
-                                        )
-                                    {
+                                    if let Some(next_target) = failover::pick_next_failover_target(
+                                        failover_ctx.effective_runner,
+                                        failover_ctx.effective_model.as_deref(),
+                                        cfg,
+                                        &quotas,
+                                        &tried_keys,
+                                        false,
+                                        finished_at.timestamp(),
+                                    ) {
                                         let from_label = failover::format_target_label(
                                             failover_ctx.effective_runner,
                                             failover_ctx.effective_model.as_deref(),
@@ -2554,15 +2572,16 @@ impl ChatRunner {
                                             "chain_depth": chain_depth,
                                             "mentions": [agent_name],
                                         });
-                                        if let Ok(notice_msg) = crate::services::chat::create_message(
-                                            &db.pool,
-                                            session_id,
-                                            ChatSenderType::System,
-                                            None,
-                                            notice_text,
-                                            Some(notice_meta),
-                                        )
-                                        .await
+                                        if let Ok(notice_msg) =
+                                            crate::services::chat::create_message(
+                                                &db.pool,
+                                                session_id,
+                                                ChatSenderType::System,
+                                                None,
+                                                notice_text,
+                                                Some(notice_meta),
+                                            )
+                                            .await
                                         {
                                             runner.emit_message_new(session_id, notice_msg.clone());
                                             let mut failover_msg = notice_msg;
