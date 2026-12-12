@@ -11,7 +11,10 @@ use std::{
 use chrono::{DateTime, Utc};
 use dashmap::DashMap;
 use executors::{
-    command::{CmdOverrides, CommandBuilder, command_is_available, redacted_command},
+    command::{
+        CmdOverrides, CommandBuilder, LaunchSource, command_is_available, redacted_command,
+        set_launch_source,
+    },
     env::ExecutionEnv,
     executors::{
         AcpModelFallback, AcpProbeAuthState, AvailabilityInfo, BaseCodingAgent, CodingAgent,
@@ -111,10 +114,33 @@ pub enum AgentRuntimeError {
 #[serde(rename_all = "snake_case")]
 #[ts(export)]
 pub enum AgentRunMode {
+    /// Use the local CLI once it is at least as new as the pinned package.
     #[default]
     Auto,
+    /// Always use the local CLI.
     Local,
+    /// Always use the pinned package the app was tested with.
+    Pinned,
     Disabled,
+}
+
+impl AgentRunMode {
+    fn launch_source(&self) -> LaunchSource {
+        match self {
+            AgentRunMode::Local => LaunchSource::Local,
+            AgentRunMode::Pinned => LaunchSource::Pinned,
+            AgentRunMode::Auto | AgentRunMode::Disabled => LaunchSource::Auto,
+        }
+    }
+}
+
+/// Make the runner's launch source follow its stored run mode, so every
+/// command built for it (runs, version checks, diagnostics) picks the same CLI.
+fn sync_launch_source(runner: BaseCodingAgent, config: Option<&AgentRuntimeConfig>) {
+    let source = config
+        .map(|config| config.run_mode.launch_source())
+        .unwrap_or_default();
+    set_launch_source(&runner.to_string(), source);
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, TS)]
@@ -353,6 +379,46 @@ pub async fn reconcile_runtime_model_discovery(
             || !matches!(key.kind, CliProbeKind::Models | CliProbeKind::Acp)
     });
     Ok(())
+}
+
+const SINGLE_RUNNER_DISCOVERY_COOLDOWN_SECS: i64 = 60;
+
+/// Discovers models for a single runner when its cached discovery list is empty
+/// and it has not been checked recently, persisting the result to the runtime
+/// store so subsequent `catalog_for` calls return immediately.
+pub async fn discover_models_for_runner_if_empty(
+    runner: BaseCodingAgent,
+    current_dir: &Path,
+) -> Vec<String> {
+    let _guard = RUNTIME_REFRESH_LOCK.lock().await;
+    let path = store_path();
+    let Ok(store) = read_store(&path) else {
+        return Vec::new();
+    };
+    let profiles = ExecutorConfigs::get_cached();
+    let Some(executor_config) = profiles.executors.get(&runner) else {
+        return Vec::new();
+    };
+    let existing = models_for_runner(runner, executor_config, &store);
+    if !existing.is_empty() {
+        return existing;
+    }
+    if let Some(discovery) = store.discoveries.get(&runner)
+        && Utc::now()
+            .signed_duration_since(discovery.last_checked_at)
+            .num_seconds()
+            < SINGLE_RUNNER_DISCOVERY_COOLDOWN_SECS
+    {
+        return Vec::new();
+    }
+
+    let outcome = discover_runner_runtime(runner, executor_config, &store, current_dir).await;
+    match update_store(&path, |latest| {
+        Ok(apply_discovery_outcomes(latest, vec![outcome]))
+    }) {
+        Ok((updated_store, _)) => models_for_runner(runner, executor_config, &updated_store),
+        Err(_) => Vec::new(),
+    }
 }
 
 pub async fn refresh_runtime_discovery(
@@ -873,6 +939,7 @@ fn apply_config_to_executor_and_env(
     env: &mut ExecutionEnv,
     store: &AgentRuntimeStore,
 ) -> Result<(), AgentRuntimeError> {
+    sync_launch_source(runner, store.configs.get(&runner));
     if let Some(config) = store.configs.get(&runner) {
         merge_agent_env_without_overwriting_session(env, &config.env_json);
         apply_executor_options(runner, executor, &config.executor_options)?;

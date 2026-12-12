@@ -798,6 +798,32 @@ impl ChatMessageQueue {
         .await
     }
 
+    /// Put a finished run's delivery back in the queue, detached from the run,
+    /// so a retry of the same message can claim it again. Its creation time is
+    /// kept, so it stays ahead of messages queued after it.
+    pub async fn requeue_by_run_cas_in_transaction(
+        transaction: &mut Transaction<'_, Sqlite>,
+        run_id: Uuid,
+        expected_revision: i64,
+    ) -> Result<Option<Self>, sqlx::Error> {
+        sqlx::query_as::<_, Self>(&format!(
+            "UPDATE chat_message_queue
+             SET status = 'queued',
+                 run_id = NULL,
+                 processing_started_at = NULL,
+                 revision = revision + 1,
+                 updated_at = datetime('now', 'subsec')
+             WHERE run_id = ?1
+               AND revision = ?2
+               AND status IN ('starting', 'processing', 'running', 'waiting_approval', 'stopping')
+             RETURNING {CHAT_MESSAGE_QUEUE_COLUMNS}"
+        ))
+        .bind(run_id)
+        .bind(expected_revision)
+        .fetch_optional(&mut **transaction)
+        .await
+    }
+
     pub async fn claim_next_in_transaction(
         transaction: &mut Transaction<'_, Sqlite>,
         session_agent_id: Uuid,

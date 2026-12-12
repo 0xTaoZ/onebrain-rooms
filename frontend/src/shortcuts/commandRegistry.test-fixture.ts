@@ -66,6 +66,7 @@ export const expectedCommandRegistry = [
   expectedCommand('commandPalette.open', null, 'generalSearch', split([sequence('meta+shift+p')], [sequence('ctrl+shift+p')]), ['global'], 'safe', 'command-search-input'),
   expectedCommand('shortcuts.help.open', null, 'generalSearch', same(sequence('shift+/')), ['global'], 'safe', 'shortcut-help-first-control'),
   expectedCommand('sidebar.right.toggle', null, 'workspaceNavigation', split([sequence('meta+alt+b')], [sequence('ctrl+alt+b')]), ['session-workspace'], 'safe', 'preserve-right-sidebar-selection'),
+  expectedCommand('chat.screen.clear', null, 'workspaceNavigation', split([sequence('meta+shift+k')], [sequence('ctrl+shift+k')]), ['session-workspace'], 'safe', 'chat-screen-cleared'),
   expectedCommand('shortcuts.settings.open', null, 'settings', same(), ['global'], 'safe', 'shortcut-settings-search'),
   expectedCommand('agent-runtime.sidebar.toggle', null, 'agentsTeam', split([sequence('meta+b')], [sequence('ctrl+b')]), ['agent-runtime'], 'safe', 'preserve-agent-selection'),
   expectedCommand('project.create', 1, 'workspaceNavigation', same(sequence('c', 'p')), ['global'], 'safe', 'project-name-input'),

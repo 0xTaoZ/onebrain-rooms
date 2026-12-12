@@ -54,13 +54,14 @@ use crate::{
 };
 
 const CLAUDE_CODE_ROUTER_BASE_COMMAND: &str = "npx -y @musistudio/claude-code-router@2.0.0 code";
-const CLAUDE_CODE_BASE_COMMAND: &str = "npx -y @anthropic-ai/claude-code@2.1.161";
+const CLAUDE_CODE_BASE_COMMAND: &str = "npx -y @anthropic-ai/claude-code@2.1.345";
+pub(crate) const CLAUDE_CODE_NPX_ALLOWED_SCRIPTS: &str = "@anthropic-ai/claude-code";
 
 pub fn base_command(claude_code_router: bool) -> String {
     if claude_code_router {
         CLAUDE_CODE_ROUTER_BASE_COMMAND.to_string()
     } else {
-        crate::command::pinned_or_local_command(CLAUDE_CODE_BASE_COMMAND, "claude")
+        crate::command::pinned_or_local_command("CLAUDE_CODE", CLAUDE_CODE_BASE_COMMAND, "claude")
     }
 }
 
@@ -154,8 +155,8 @@ impl ClaudeCode {
         let mut builder = CommandBuilder::new(configured_base).params(["-p"]);
 
         let plan = self.plan.unwrap_or(false);
-        let approvals = self.approvals.unwrap_or(false);
-        if plan && approvals {
+        let approvals = self.approvals_enabled();
+        if plan && self.approvals == Some(true) {
             tracing::warn!("Both plan and approvals are enabled. Plan will take precedence.");
         }
         if plan || approvals {
@@ -165,6 +166,12 @@ impl ClaudeCode {
                 "--permission-mode={}",
                 PermissionMode::BypassPermissions
             )]);
+        } else if !self.dangerously_skip_permissions.unwrap_or(false) {
+            // Without approvals nobody can answer a prompt, and Claude Code only
+            // accepts a switch to bypass when it starts in bypass. Start in auto
+            // mode instead: routine work runs, risky actions are blocked.
+            builder =
+                builder.extend_params([format!("--permission-mode={}", PermissionMode::Auto)]);
         }
         if self.dangerously_skip_permissions.unwrap_or(false) {
             builder = builder.extend_params(["--dangerously-skip-permissions"]);
@@ -211,13 +218,21 @@ impl ClaudeCode {
         Ok(())
     }
 
+    /// Tool approvals are on unless a profile opts out with `"approvals": false`.
+    /// Unattended execution must be an explicit choice, never the default.
+    fn approvals_enabled(&self) -> bool {
+        self.approvals.unwrap_or(true)
+    }
+
     pub fn permission_mode(&self) -> PermissionMode {
         if self.plan.unwrap_or(false) {
             PermissionMode::Plan
-        } else if self.approvals.unwrap_or(false) {
+        } else if self.approvals_enabled() {
             PermissionMode::Default
-        } else {
+        } else if self.dangerously_skip_permissions.unwrap_or(false) {
             PermissionMode::BypassPermissions
+        } else {
+            PermissionMode::Auto
         }
     }
 
@@ -248,7 +263,7 @@ impl ClaudeCode {
                     }
                 ]),
             );
-        } else if self.approvals.unwrap_or(false) {
+        } else if self.approvals_enabled() {
             hooks.insert(
                 "PreToolUse".to_string(),
                 serde_json::json!([
@@ -474,6 +489,9 @@ impl ClaudeCode {
             .stderr(Stdio::piped())
             .current_dir(current_dir)
             .env("NPM_CONFIG_LOGLEVEL", "error")
+            // npm 12 blocks install scripts; Claude Code needs its postinstall to
+            // place the native binary when the pinned package is fetched by npx.
+            .env("npm_config_allow_scripts", CLAUDE_CODE_NPX_ALLOWED_SCRIPTS)
             .args(&args);
 
         env.clone()
@@ -1554,8 +1572,11 @@ impl ClaudeLogProcessor {
                 model_usage,
                 subtype,
                 result,
+                origin,
                 ..
             } => {
+                // A background-notification turn is not part of the reply.
+                let background = protocol::is_background_origin(origin.as_ref());
                 // get the real model context window and correct the context usage entry
                 if let Some(context_window) = model_usage.as_ref().and_then(|model_usage| {
                     self.main_model_name
@@ -1582,7 +1603,8 @@ impl ClaudeLogProcessor {
                     };
                     let idx = entry_index_provider.next();
                     patches.push(ConversationPatch::add_normalized_entry(idx, entry));
-                } else if matches!(subtype.as_deref(), Some("success"))
+                } else if !background
+                    && matches!(subtype.as_deref(), Some("success"))
                     && let Some(text) = result.as_ref().and_then(|v| v.as_str())
                     && (self.last_assistant_message.is_none()
                         || matches!(&self.last_assistant_message, Some(message) if !message.contains(text)))
@@ -2046,6 +2068,9 @@ pub enum ClaudeJson {
         model_usage: Option<HashMap<String, ClaudeModelUsage>>,
         #[serde(default)]
         usage: Option<ClaudeUsage>,
+        /// Set on turns Claude runs by itself, such as `task-notification`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        origin: Option<serde_json::Value>,
     },
     ApprovalResponse {
         call_id: String,
@@ -2635,6 +2660,30 @@ mod tests {
     fn normalize(json: &ClaudeJson, worktree: &str) -> Vec<NormalizedEntry> {
         let mut processor = ClaudeLogProcessor::new();
         normalize_helper(&mut processor, json, worktree)
+    }
+
+    #[test]
+    fn a_background_notification_turn_adds_no_reply_text() {
+        let result = |origin: Option<serde_json::Value>| -> ClaudeJson {
+            serde_json::from_value(serde_json::json!({
+                "type": "result",
+                "subtype": "success",
+                "num_turns": 1,
+                "result": "Background command stopped; nothing to do.",
+                "origin": origin,
+            }))
+            .unwrap()
+        };
+        let texts = |json: &ClaudeJson| {
+            normalize(json, "/tmp")
+                .into_iter()
+                .filter(|e| matches!(e.entry_type, NormalizedEntryType::AssistantMessage))
+                .count()
+        };
+        let background = result(Some(serde_json::json!({ "kind": "task-notification" })));
+        assert_eq!(texts(&background), 0);
+        // The prompt's own result still shows its text.
+        assert_eq!(texts(&result(None)), 1);
     }
 
     fn test_executor() -> ClaudeCode {
@@ -3244,6 +3293,49 @@ mod tests {
         let control_request_json = r#"{"type":"control_request","request_id":"f559d907-b139-475b-addd-79c05591eb99","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"./gradlew :web:testApi","timeout":300000,"description":"Run API tests"},"permission_suggestions":[{"type":"addRules","rules":[{"toolName":"Bash","ruleContent":"./gradlew :web:testApi:"}],"behavior":"allow","destination":"localSettings"}],"tool_use_id":"toolu_014PR3WXsJfiftSCbjcjEbeM"}}"#;
         let parsed: ClaudeJson = serde_json::from_str(control_request_json).unwrap();
         assert!(matches!(parsed, ClaudeJson::ControlRequest { .. }));
+    }
+    async fn initial_command(executor: &ClaudeCode) -> String {
+        executor
+            .build_command_builder(None)
+            .await
+            .expect("builder")
+            .build_initial()
+            .expect("command")
+            .redacted_display()
+    }
+
+    #[tokio::test]
+    async fn permission_flags_follow_approvals_and_skip_settings() {
+        // Default: approvals go through OneBrain.
+        let executor = test_executor();
+        let command = initial_command(&executor).await;
+        assert!(
+            command.contains("--permission-prompt-tool=stdio"),
+            "{command}"
+        );
+        assert_eq!(executor.permission_mode(), PermissionMode::Default);
+
+        // Approvals off: auto mode from startup, never an unanswerable prompt.
+        let mut executor = test_executor();
+        executor.approvals = Some(false);
+        let command = initial_command(&executor).await;
+        assert!(command.contains("--permission-mode=auto"), "{command}");
+        assert!(!command.contains("--permission-prompt-tool"), "{command}");
+        assert!(!command.contains("bypassPermissions"), "{command}");
+        assert_eq!(executor.permission_mode(), PermissionMode::Auto);
+
+        // Explicit skip: bypass, not auto.
+        executor.dangerously_skip_permissions = Some(true);
+        let command = initial_command(&executor).await;
+        assert!(
+            command.contains("--dangerously-skip-permissions"),
+            "{command}"
+        );
+        assert!(!command.contains("--permission-mode=auto"), "{command}");
+        assert_eq!(
+            executor.permission_mode(),
+            PermissionMode::BypassPermissions
+        );
     }
 }
 

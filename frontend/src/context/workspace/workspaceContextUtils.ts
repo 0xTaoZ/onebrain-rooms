@@ -425,6 +425,17 @@ export const isThemePreference = (
 ): value is ThemePreference =>
   value === 'light' || value === 'paper' || value === 'dark' || value === 'system';
 
+export type PaperScheme = 'light' | 'dark';
+
+/** The paper layout's colours: dark, light, or whatever the system uses. */
+export const resolvePaperScheme = (
+  preference: ThemePreference,
+  systemTheme: Theme,
+): PaperScheme =>
+  preference === 'dark' || (preference === 'system' && systemTheme === 'dark')
+    ? 'dark'
+    : 'light';
+
 export const resolveSystemTheme = (): Theme => {
   if (typeof window === 'undefined') return 'dark';
   return window.matchMedia?.('(prefers-color-scheme: light)').matches
@@ -480,9 +491,14 @@ export const themePreferenceToConfig = (
   theme: ThemePreference,
 ): Config['theme'] => theme.toUpperCase() as Config['theme'];
 
+/** The `<html lang>` for a UI locale; Chinese names its script, as CSS `:lang()` needs. */
+export const htmlLangForLocale = (locale: Locale): string =>
+  locale === 'zh-TW' ? 'zh-Hant' : locale === 'zh' ? 'zh-Hans' : locale;
+
 export const resolveBrowserLocale = (): Locale => {
   if (typeof navigator === 'undefined') return 'zh';
   const language = navigator.language.toLowerCase();
+  if (/^zh-(tw|hk|mo|hant)/.test(language)) return 'zh-TW';
   if (language.startsWith('en')) return 'en';
   if (language.startsWith('ja')) return 'ja';
   if (language.startsWith('ko')) return 'ko';
@@ -504,8 +520,9 @@ export const localeFromConfig = (language: Config['language']): Locale => {
     case 'ES':
       return 'es';
     case 'ZH_HANS':
-    case 'ZH_HANT':
       return 'zh';
+    case 'ZH_HANT':
+      return 'zh-TW';
     case 'BROWSER':
     default:
       return resolveBrowserLocale();
@@ -524,6 +541,8 @@ export const localeToConfig = (locale: Locale): Config['language'] => {
       return 'FR';
     case 'es':
       return 'ES';
+    case 'zh-TW':
+      return 'ZH_HANT';
     case 'zh':
     default:
       return 'ZH_HANS';

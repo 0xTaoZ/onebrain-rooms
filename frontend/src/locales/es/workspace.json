@@ -23,6 +23,7 @@
   "agentActivity.group.activity.one": "Acción realizada",
   "agentActivity.group.activity.many": "{count} acciones realizadas",
   "agentActivity.group.failures": "{count} fallidas",
+  "agentActivity.thinking.summary": "Proceso de pensamiento",
   "agentActivity.loading": "Cargando proceso de pensamiento...",
   "agentActivity.running": "El agente está trabajando en la tarea",
   "agentActivity.runLabel": "Ejecución {count}",
@@ -162,6 +163,11 @@
   "sidebar.deleteSessionConfirmDesc": "\"{name}\" se eliminará permanentemente. Esta acción no se puede deshacer.",
   "sidebar.deleteSessionConfirmTitle": "¿Eliminar sesión?",
   "sidebar.deleteSessionFailed": "No se pudo eliminar la sesión",
+  "sidebar.clearHistory": "Borrar historial",
+  "sidebar.clearHistoryConfirmTitle": "¿Borrar el historial?",
+  "sidebar.clearHistoryConfirmDesc": "Todos los mensajes de “{name}” se eliminarán de forma permanente, junto con los registros de ejecución, los registros compartidos, los adjuntos y el contexto de los miembros. El chat, sus miembros y la configuración se conservan. Esta acción no se puede deshacer.",
+  "sidebar.clearHistoryFailed": "No se pudo borrar el historial",
+  "sidebar.clearingHistory": "Borrando...",
   "sidebar.deletingSession": "Eliminando...",
   "sidebar.pinSession": "Fijar arriba",
   "sidebar.pinSessionFailed": "No se pudo actualizar la fijación",
@@ -438,5 +444,8 @@
   "sidebar.newFolderName": "New Folder",
   "sidebar.renameFolder": "Rename folder",
   "sidebar.renameFolderFailed": "Folder rename failed",
-  "sidebar.saveFolderName": "Save folder name"
+  "sidebar.saveFolderName": "Save folder name",
+  "sidebar.inbox.filter.all": "Todo",
+  "sidebar.inbox.filter.actionable": "Pendiente de mí ({count})",
+  "sidebar.inbox.emptyActionable": "Nada espera tu respuesta"
 }

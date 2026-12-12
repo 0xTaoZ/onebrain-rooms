@@ -16,7 +16,7 @@ const rows = buildShortcutSettingsRows({
   unboundCommandIds: new Set(['worktree.merge']),
 });
 
-assert.equal(rows.length, 57);
+assert.equal(rows.length, 58);
 assert.equal(new Set(rows.map((row) => row.categoryKey)).size, 8);
 assert.deepEqual(
   filterShortcutSettingsRows(rows, {

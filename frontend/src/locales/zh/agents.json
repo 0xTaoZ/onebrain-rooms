@@ -219,5 +219,12 @@
   "agents.table.actions": "操作",
   "agents.table.agent": "Agent",
   "agents.table.models": "模型",
-  "agents.table.status": "状态"
+  "agents.table.status": "状态",
+  "agents.launchSource.label": "启动来源",
+  "agents.launchSource.auto": "自动（较新者）",
+  "agents.launchSource.local": "本机 CLI",
+  "agents.launchSource.pinned": "固定版本",
+  "agents.launchSource.autoHint": "本机安装的 CLI 版本不低于应用固定的版本时使用本机版，否则使用固定版本。",
+  "agents.launchSource.localHint": "始终使用本机安装的 CLI。",
+  "agents.launchSource.pinnedHint": "始终使用应用测试过的固定版本。新版 CLI 出问题时可切换到这里。"
 }

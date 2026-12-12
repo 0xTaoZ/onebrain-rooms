@@ -9,6 +9,7 @@
   "settings.account.emailEndpoint": "アカウント",
   "settings.account.title": "アカウント設定",
   "settings.appearance.paperTheme": "暖かみのある白",
+  "settings.appearance.paperDarkTheme": "暖かみのある黒",
   "settings.appearance.chatMessageFontSize": "メッセージ本文の文字サイズ",
   "settings.appearance.chatMessageFontSizeDesc": "ユーザーメッセージ本文とAgent返信本文のサイズを調整します。",
   "settings.appearance.chatMessageFontSizeOption": "{size}px",

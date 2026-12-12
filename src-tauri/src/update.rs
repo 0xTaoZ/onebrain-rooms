@@ -191,10 +191,28 @@ pub(crate) fn get_desktop_update_context() -> DesktopUpdateContext {
     )
 }
 
+/// This build carries local changes the upstream releases do not have, and
+/// installing one would replace them. Keep in step with `UPDATES_ENABLED` in
+/// the server's version routes. (`updater.active` stays true in
+/// tauri.conf.json: Tauri 1 compiles the updater module out without it.)
+const DESKTOP_UPDATES_ENABLED: bool = false;
+
+fn updates_disabled_error() -> UpdateErrorInfo {
+    update_error(
+        UpdateErrorStage::Install,
+        "updates_disabled",
+        "Updates are turned off in this build.",
+        false,
+    )
+}
+
 #[tauri::command]
 pub(crate) async fn install_desktop_update(
     app: tauri::AppHandle,
 ) -> Result<UpdateOperationState, UpdateErrorInfo> {
+    if !DESKTOP_UPDATES_ENABLED {
+        return Err(updates_disabled_error());
+    }
     validate_install_target(&get_desktop_update_context())?;
 
     let update = tauri::updater::builder(app.clone())
@@ -240,6 +258,14 @@ mod tests {
         DesktopUpdateContext, DesktopWireArchitecture, DesktopWirePlatform, UpdateDownloadStatus,
         UpdateErrorInfo, UpdateErrorStage, UpdateInstallStatus, UpdateOperationState,
     };
+
+    #[test]
+    fn installing_is_refused_while_updates_are_off() {
+        assert!(!super::DESKTOP_UPDATES_ENABLED);
+        let error = super::updates_disabled_error();
+        assert_eq!(error.code, "updates_disabled");
+        assert!(!error.retryable);
+    }
 
     #[test]
     fn desktop_context_serializes_linux_appimage_identity() {

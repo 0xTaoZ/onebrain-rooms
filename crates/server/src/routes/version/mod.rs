@@ -23,6 +23,12 @@ use utils::{response::ApiResponse, version::APP_VERSION};
 
 use crate::{DeploymentImpl, npx_browser_lifecycle};
 
+/// This build carries local changes the upstream releases do not have, and
+/// installing one would replace them. While false, the version check reports
+/// no update without contacting GitHub and `update-npx` refuses. The desktop
+/// installer is held off by `DESKTOP_UPDATES_ENABLED` in
+/// src-tauri/src/update.rs; keep the two in step.
+const UPDATES_ENABLED: bool = false;
 const GITHUB_LATEST_RELEASE_URL: &str =
     "https://api.github.com/repos/0xTaoZ/onebrain-rooms/releases/latest";
 const NPX_UPDATE_PACKAGE_SPEC: &str = "@openteams-lab/openteams-web@latest";

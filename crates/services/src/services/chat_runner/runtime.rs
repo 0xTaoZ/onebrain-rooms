@@ -783,6 +783,7 @@ impl ChatRunner {
             if line.is_empty() {
                 continue;
             }
+            crate::services::quota::observe_agent_stdout_line(&line);
             if let Some(usage) = Self::parse_token_usage_from_stdout_line(&line) {
                 *last_token_usage = Some(usage);
             }
@@ -797,6 +798,9 @@ impl ChatRunner {
             return;
         }
         let line = stdout_line_buffer.trim_end_matches(['\n', '\r']);
+        if !line.is_empty() {
+            crate::services::quota::observe_agent_stdout_line(line);
+        }
         if !line.is_empty()
             && let Some(usage) = Self::parse_token_usage_from_stdout_line(line)
         {
@@ -1361,8 +1365,11 @@ impl ChatRunner {
         suppress_codex_tool_runtime_details: bool,
         acp_full_access: bool,
         failover_ctx: failover::RunFailoverContext,
+        brain_run: Option<crate::services::brain::BrainRun>,
     ) {
         let db = self.db.clone();
+        // Finished once, when the run ends; dropped otherwise.
+        let mut brain_run = brain_run;
         let sender = self.sender_for(session_id);
         let activity_path = run_dir.join(RUN_ACTIVITY_FILE_NAME);
         let stream_filter = StreamPatchFilter {
@@ -1783,17 +1790,11 @@ impl ChatRunner {
                         );
 
                         // Commit what this run wrote to the team brain, with the agent as author.
-                        {
+                        if let Some(brain_run) = brain_run.take() {
                             let author = format!("@{}", agent_name.trim_start_matches('@'));
                             let message = format!("{author}: run {run_id}");
-                            match tokio::task::spawn_blocking(move || {
-                                crate::services::brain::commit(
-                                    &crate::services::brain::brain_dir(),
-                                    Some(&author),
-                                    &message,
-                                )
-                            })
-                            .await
+                            match tokio::task::spawn_blocking(move || brain_run.finish(&message))
+                                .await
                             {
                                 Ok(Err(err)) => tracing::warn!(run_id = %run_id, error = %err, "failed to commit team brain changes"),
                                 Err(err) => tracing::warn!(run_id = %run_id, error = %err, "team brain commit task failed"),
@@ -2416,6 +2417,11 @@ impl ChatRunner {
                         let effective_runner_key = crate::services::model_choice::runner_key(
                             failover_ctx.effective_runner,
                         );
+                        if failover_ctx.effective_runner
+                            == executors::executors::BaseCodingAgent::Antigravity
+                        {
+                            crate::services::quota::mark_agy_usage_stale();
+                        }
                         if matches!(completion_status, RunCompletionStatus::Succeeded) {
                             let tokens = i64::from(token_usage.total_tokens);
                             let _ = db::models::runtime_quota_state::RuntimeQuotaState::record_success_usage(
@@ -2656,19 +2662,35 @@ impl ChatRunner {
                         let delivery_service = QueuedMessageService::new();
                         let current_delivery =
                             delivery_service.find_by_run_id(&db.pool, run_id).await;
+                        let finalization_mode = delivery_finalization(
+                            protocol_retry_request.is_some(),
+                            quota_failover_request.is_some(),
+                        );
                         let (finalization_applied, next_queued_entry) = match current_delivery {
                             Ok(Some(delivery)) if final_state == ChatSessionAgentState::Idle => {
-                                match delivery_service
-                                    .finalize_completed_run_cas(
-                                        &db.pool,
-                                        run_id,
-                                        session_agent_id,
-                                        delivery.revision,
-                                        protocol_retry_request.is_none()
-                                            && quota_failover_request.is_none(),
-                                    )
-                                    .await
-                                {
+                                let finalization =
+                                    if finalization_mode == DeliveryFinalization::RequeueForRetry {
+                                        delivery_service
+                                            .requeue_completed_run_for_retry_cas(
+                                                &db.pool,
+                                                run_id,
+                                                session_agent_id,
+                                                delivery.revision,
+                                            )
+                                            .await
+                                    } else {
+                                        delivery_service
+                                            .finalize_completed_run_cas(
+                                                &db.pool,
+                                                run_id,
+                                                session_agent_id,
+                                                delivery.revision,
+                                                finalization_mode
+                                                    == DeliveryFinalization::CompleteAndClaimNext,
+                                            )
+                                            .await
+                                    };
+                                match finalization {
                                     Ok(finalization) => (finalization.applied, finalization.next),
                                     Err(err) => {
                                         tracing::warn!(
@@ -4586,5 +4608,33 @@ mod tests {
         assert_eq!(state.assistant_update_count, 2);
         assert_eq!(state.error_content, "newer error");
         assert_eq!(state.error_update_count, 2);
+    }
+}
+
+/// What a finished run does with its delivery.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum DeliveryFinalization {
+    /// Done; the member's next queued message may start.
+    CompleteAndClaimNext,
+    /// Done, but a quota failover runs next, so queued messages wait for it.
+    CompleteAndHold,
+    /// Back to queued: a protocol retry runs the same message again and must
+    /// find its delivery open, or the ledger drops the retry as handled.
+    RequeueForRetry,
+}
+
+/// A protocol retry reruns the source message itself. A quota failover runs a
+/// new notice message with its own delivery, so the original is completed:
+/// requeued, it would run a second time on the agent that is out of quota.
+pub(super) fn delivery_finalization(
+    protocol_retry: bool,
+    quota_failover: bool,
+) -> DeliveryFinalization {
+    if protocol_retry {
+        DeliveryFinalization::RequeueForRetry
+    } else if quota_failover {
+        DeliveryFinalization::CompleteAndHold
+    } else {
+        DeliveryFinalization::CompleteAndClaimNext
     }
 }

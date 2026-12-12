@@ -18,6 +18,7 @@
   "settings.appearance.desc": "管理页面语言和基础显示偏好。",
   "settings.appearance.lightThemeInverted": "浅色主题",
   "settings.appearance.paperTheme": "暖白主题",
+  "settings.appearance.paperDarkTheme": "暖黑主题",
   "settings.appearance.pageLanguage": "页面语言",
   "settings.appearance.systemTheme": "跟随系统",
   "settings.appearance.theme": "主题",

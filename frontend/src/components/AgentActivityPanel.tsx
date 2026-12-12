@@ -4,6 +4,7 @@ import React, {
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
 } from "react";
 import {
   Activity,
@@ -51,7 +52,13 @@ interface AgentActivityPanelProps {
   translate?: AgentActivityTranslator;
   variant?: "inline" | "panel";
   stripEmptyHtmlCommentPrefixes?: boolean;
+  /**
+   * Fold an agent's reasoning into a closed "Thinking" row, as the CLIs do.
+   * Workflow logs label every plain line as thinking, so they turn this off.
+   */
+  collapseThinking?: boolean;
 }
+
 
 const AGENT_ACTIVITY_AUTO_SCROLL_IDLE_MS = 30000;
 const AGENT_ACTIVITY_BOTTOM_THRESHOLD_PX = 8;
@@ -423,6 +430,37 @@ const MarkdownBlockItem: React.FC<{
   </div>
 );
 
+/**
+ * A run of reasoning, folded to its label alone: a preview of its first line
+ * read like the start of the reply. The markdown is parsed only while
+ * open, so streaming thousands of words of thinking costs nothing when closed.
+ */
+const ThinkingBlockItem: React.FC<{
+  rows: AgentActivityDisplayRow[];
+  label: string;
+}> = ({ rows, label }) => {
+  const [open, setOpen] = useState(false);
+  return (
+    <details
+      className="wf-log-collapsed-group wf-log-thinking-group"
+      open={open}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
+      <summary className="wf-log-collapsed-summary">
+        <span className="wf-log-task-status">
+          <ChevronRight className="wf-log-task-chevron" />
+        </span>
+        <span className="wf-log-collapsed-label">{label}</span>
+      </summary>
+      {open && (
+        <div className="wf-log-thinking-body">
+          <MarkdownBlockItem rows={rows} />
+        </div>
+      )}
+    </details>
+  );
+};
+
 const ErrorLineItem: React.FC<{
   line: AgentActivityDisplayRow;
 }> = ({ line }) => {
@@ -471,6 +509,7 @@ export const AgentActivityPanel: React.FC<AgentActivityPanelProps> = ({
   translate,
   variant = "inline",
   stripEmptyHtmlCommentPrefixes = false,
+  collapseThinking = true,
 }) => {
   const displayRows = useMemo(
     () =>
@@ -571,6 +610,16 @@ export const AgentActivityPanel: React.FC<AgentActivityPanelProps> = ({
     line.line_type !== "error" &&
     !isThinkingHeaderLine(line);
 
+  // Reasoning prose, folded on its own so the agent's reply stays visible.
+  const isThinkingProseLine = (line: AgentActivityDisplayRow): boolean =>
+    collapseThinking && isProseLine(line) && line.line_type === "thinking";
+
+  const thinkingLabel = (() => {
+    const key = "agentActivity.thinking.summary";
+    const translated = translate?.(key);
+    return translated && translated !== key ? translated : "Thinking";
+  })();
+
   const renderLine = (line: AgentActivityDisplayRow) =>
     isToolCallLine(line) ? (
       <ToolLineItem
@@ -597,9 +646,29 @@ export const AgentActivityPanel: React.FC<AgentActivityPanelProps> = ({
     while (index < rows.length) {
       const line = rows[index];
       if (!isToolCallLine(line)) {
+        if (isThinkingProseLine(line)) {
+          let end = index;
+          while (end < rows.length && isThinkingProseLine(rows[end])) end += 1;
+          const block = rows.slice(index, end);
+          // Keyed by the first row, so new chunks never reset an open block.
+          nodes.push(
+            <ThinkingBlockItem
+              key={`thinking-${block[0]?.row_id ?? index}`}
+              rows={block}
+              label={thinkingLabel}
+            />,
+          );
+          index = end;
+          continue;
+        }
         if (isProseLine(line)) {
           let end = index;
-          while (end < rows.length && isProseLine(rows[end])) end += 1;
+          while (
+            end < rows.length &&
+            isProseLine(rows[end]) &&
+            !isThinkingProseLine(rows[end])
+          )
+            end += 1;
           const block = rows.slice(index, end);
           nodes.push(
             <MarkdownBlockItem

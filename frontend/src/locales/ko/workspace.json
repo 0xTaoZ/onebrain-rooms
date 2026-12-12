@@ -23,6 +23,7 @@
   "agentActivity.group.activity.one": "작업 수행",
   "agentActivity.group.activity.many": "작업 {count}개 수행",
   "agentActivity.group.failures": "{count}개 실패",
+  "agentActivity.thinking.summary": "사고 과정",
   "agentActivity.loading": "사고 과정을 불러오는 중...",
   "agentActivity.running": "에이전트가 작업을 수행 중입니다",
   "agentActivity.runLabel": "{count}번째 실행",
@@ -162,6 +163,11 @@
   "sidebar.deleteSessionConfirmDesc": "\"{name}\" 세션이 영구적으로 삭제됩니다. 이 작업은 되돌릴 수 없습니다.",
   "sidebar.deleteSessionConfirmTitle": "세션을 삭제하시겠습니까?",
   "sidebar.deleteSessionFailed": "세션 삭제 실패",
+  "sidebar.clearHistory": "기록 지우기",
+  "sidebar.clearHistoryConfirmTitle": "대화 기록을 지울까요?",
+  "sidebar.clearHistoryConfirmDesc": "“{name}”의 모든 메시지가 영구 삭제되며 실행 로그, 공유 기록, 첨부 파일, 멤버의 컨텍스트도 함께 지워집니다. 대화, 멤버, 설정은 유지됩니다. 이 작업은 되돌릴 수 없습니다.",
+  "sidebar.clearHistoryFailed": "기록을 지우지 못했습니다",
+  "sidebar.clearingHistory": "지우는 중...",
   "sidebar.deletingSession": "삭제 중...",
   "sidebar.pinSession": "맨 위에 고정",
   "sidebar.pinSessionFailed": "고정 상태 업데이트 실패",
@@ -438,5 +444,8 @@
   "sidebar.newFolderName": "New Folder",
   "sidebar.renameFolder": "Rename folder",
   "sidebar.renameFolderFailed": "Folder rename failed",
-  "sidebar.saveFolderName": "Save folder name"
+  "sidebar.saveFolderName": "Save folder name",
+  "sidebar.inbox.filter.all": "전체",
+  "sidebar.inbox.filter.actionable": "내 처리 대기 ({count})",
+  "sidebar.inbox.emptyActionable": "처리를 기다리는 항목이 없습니다"
 }

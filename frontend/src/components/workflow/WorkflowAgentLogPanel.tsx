@@ -133,6 +133,7 @@ function AgentLogGroupView({
             translate={translate}
             variant="panel"
             stripEmptyHtmlCommentPrefixes
+            collapseThinking={false}
           />
         </details>
       ))}
@@ -144,6 +145,7 @@ function AgentLogGroupView({
           translate={translate}
           variant="panel"
           stripEmptyHtmlCommentPrefixes
+          collapseThinking={false}
         />
       </div>
     </div>

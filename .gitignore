@@ -107,3 +107,6 @@ qa_test/
 .codex-target/
 .market/
 **/.npm-cache/
+
+# Generated from frontend/public/logos by scripts/desktop/sync-icons.js
+src-tauri/icons/

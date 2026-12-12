@@ -22,6 +22,15 @@ import {
 } from 'lucide-react';
 
 import { ResourceStateNotice } from '@/components/ResourceState';
+import {
+  deleteSnippet,
+  filterSnippets,
+  loadSnippets,
+  parseSaveCommand,
+  saveSnippet,
+  slashQueryOf,
+  type PromptSnippet,
+} from '@/lib/promptSnippets';
 import { CommandTooltip } from '@/shortcuts/CommandTooltip';
 import {
   useCommandHandler,
@@ -58,6 +67,69 @@ const CHAT_INPUT_MAX_HEIGHT =
 
 const sessionDraftCache = new Map<string, string>();
 
+/**
+ * The handle being typed at the cursor, without its `@` ('' right after `@`),
+ * or null when the cursor is not in an `@` word.
+ */
+export const mentionQueryAt = (value: string, cursor: number): string | null =>
+  value.slice(0, cursor).match(/(?:^|\s)@([\p{L}\p{N}_-]*)$/u)?.[1] ?? null;
+
+/**
+ * Whether a key event belongs to an input method still composing (Zhuyin,
+ * Pinyin, kana): its Enter picks a candidate and must not send or insert.
+ * WebKit can deliver that Enter after compositionend with keyCode 229.
+ */
+export const isImeComposingKey = (event: {
+  key: string;
+  keyCode?: number;
+  nativeEvent?: { isComposing?: boolean };
+}): boolean =>
+  Boolean(event.nativeEvent?.isComposing) ||
+  event.key === 'Process' ||
+  event.keyCode === 229;
+
+/**
+ * Replace the `@` word before the cursor (or the selection) with `handle`,
+ * adding a space before it when glued to text and after it unless one is
+ * already there.
+ */
+export const insertMentionText = (
+  value: string,
+  cursorStart: number,
+  cursorEnd: number,
+  handle: string,
+): { value: string; cursor: number } => {
+  const beforeCursor = value.slice(0, cursorStart);
+  const tokenMatch = beforeCursor.match(/@[\p{L}\p{N}_-]*$/u);
+  const replaceStart = tokenMatch
+    ? cursorStart - tokenMatch[0].length
+    : cursorStart;
+  const prefix = value.slice(0, replaceStart);
+  const suffix = value.slice(cursorEnd);
+  const leadingSpace = replaceStart === 0 || /\s$/.test(prefix) ? '' : ' ';
+  const trailingSpace = /^\s/.test(suffix) ? '' : ' ';
+  const inserted = `${leadingSpace}${handle}${trailingSpace}`;
+  const nextCursor =
+    prefix.length + inserted.length + (trailingSpace ? 0 : 1);
+  return { value: `${prefix}${inserted}${suffix}`, cursor: nextCursor };
+};
+
+/** Members whose name starts with, then contains, the typed handle. */
+export const filterMentionMembers = <M extends { name: string }>(
+  members: M[],
+  query: string | null,
+): M[] => {
+  if (!query) return members;
+  const q = query.toLowerCase();
+  const name = (member: M) => member.name.replace(/^@/, '').toLowerCase();
+  return [
+    ...members.filter((member) => name(member).startsWith(q)),
+    ...members.filter(
+      (member) => !name(member).startsWith(q) && name(member).includes(q),
+    ),
+  ];
+};
+
 const resizeChatTextarea = (textarea: HTMLTextAreaElement | null) => {
   if (!textarea) return;
   textarea.style.height = `${CHAT_INPUT_MIN_HEIGHT}px`;
@@ -87,6 +159,9 @@ interface ChatComposerProps {
   mainAgentName: string;
   apiAvailable: boolean;
   focusRequestKey: number;
+  /** Text to put at the start of the draft, such as `@codex ` when a reply
+   * is forwarded; applied each time `key` changes. */
+  prefill?: { key: number; text: string } | null;
   t: (key: string, replacements?: Record<string, string | number>) => string;
   onRetryMembers: () => void;
   onInputModeChange: (mode: ChatInputPrefillMode) => void;
@@ -106,6 +181,7 @@ const ChatComposerComponent: React.FC<ChatComposerProps> = ({
   mainAgentName,
   apiAvailable,
   focusRequestKey,
+  prefill,
   t,
   onRetryMembers,
   onInputModeChange,
@@ -120,6 +196,24 @@ const ChatComposerComponent: React.FC<ChatComposerProps> = ({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isMemberPickerOpen, setIsMemberPickerOpen] = useState(false);
   const [activeMemberPickerIndex, setActiveMemberPickerIndex] = useState(0);
+  // The handle typed after `@`; null when the picker was opened by its button.
+  const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  const pickerMembers = filterMentionMembers(members, mentionQuery);
+  // Prompt templates: a draft that is just `/name` lists matching ones.
+  const [snippets, setSnippets] = useState<PromptSnippet[]>(() =>
+    loadSnippets(
+      document.documentElement.lang === 'zh-Hans'
+        ? 'zh'
+        : document.documentElement.lang,
+    ),
+  );
+  const [snippetIndex, setSnippetIndex] = useState(0);
+  const [snippetMenuDismissed, setSnippetMenuDismissed] = useState(false);
+  const slashQuery = slashQueryOf(inputText);
+  const snippetMatches =
+    slashQuery === null ? [] : filterSnippets(snippets, slashQuery);
+  const isSnippetMenuOpen =
+    slashQuery !== null && !snippetMenuDismissed && !isMemberPickerOpen;
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const memberPickerRef = useRef<HTMLDivElement>(null);
@@ -157,6 +251,26 @@ const ChatComposerComponent: React.FC<ChatComposerProps> = ({
     textareaRef.current?.focus();
   }, [focusRequestKey]);
 
+  const prefillKey = prefill?.key;
+  const prefillText = prefill?.text;
+  useEffect(() => {
+    if (!prefillKey || !prefillText) return;
+    setInputText((current) => {
+      const next = current.startsWith(prefillText)
+        ? current
+        : `${prefillText}${current.trimStart()}`;
+      if (next) sessionDraftCache.set(sessionIdRef.current, next);
+      return next;
+    });
+    const textarea = textareaRef.current;
+    if (textarea) {
+      textarea.focus();
+      requestAnimationFrame(() => {
+        textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+      });
+    }
+  }, [prefillKey, prefillText]);
+
   useEffect(() => {
     if (inputMode === 'workflow') setIsMemberPickerOpen(false);
   }, [inputMode]);
@@ -180,10 +294,10 @@ const ChatComposerComponent: React.FC<ChatComposerProps> = ({
   }, [isMemberPickerOpen]);
 
   useEffect(() => {
-    if (activeMemberPickerIndex >= members.length) {
-      setActiveMemberPickerIndex(Math.max(0, members.length - 1));
+    if (activeMemberPickerIndex >= pickerMembers.length) {
+      setActiveMemberPickerIndex(Math.max(0, pickerMembers.length - 1));
     }
-  }, [activeMemberPickerIndex, members.length]);
+  }, [activeMemberPickerIndex, pickerMembers.length]);
 
   const applyChatInputPrefill = useCallback(
     (detail: ChatInputPrefillDetail) => {
@@ -286,19 +400,12 @@ const ChatComposerComponent: React.FC<ChatComposerProps> = ({
     const currentValue = input?.value ?? inputText;
     const cursorStart = input?.selectionStart ?? currentValue.length;
     const cursorEnd = input?.selectionEnd ?? cursorStart;
-    const beforeCursor = currentValue.slice(0, cursorStart);
-    const tokenMatch = beforeCursor.match(/@[\p{L}\p{N}_-]*$/u);
-    const replaceStart = tokenMatch
-      ? cursorStart - tokenMatch[0].length
-      : cursorStart;
-    const prefix = currentValue.slice(0, replaceStart);
-    const suffix = currentValue.slice(cursorEnd);
-    const leadingSpace =
-      replaceStart === 0 || /\s$/.test(prefix) ? '' : ' ';
-    const trailingSpace = suffix.length === 0 || /^\s/.test(suffix) ? ' ' : ' ';
-    const inserted = `${leadingSpace}${handle}${trailingSpace}`;
-    const nextValue = `${prefix}${inserted}${suffix}`;
-    const nextCursor = prefix.length + inserted.length;
+    const { value: nextValue, cursor: nextCursor } = insertMentionText(
+      currentValue,
+      cursorStart,
+      cursorEnd,
+      handle,
+    );
 
     setDraft(nextValue);
     setIsMemberPickerOpen(false);
@@ -315,8 +422,28 @@ const ChatComposerComponent: React.FC<ChatComposerProps> = ({
     }
   };
 
+  const applySnippet = (snippet: PromptSnippet) => {
+    setDraft(snippet.body);
+    setSnippetIndex(0);
+    requestAnimationFrame(() => {
+      const textarea = textareaRef.current;
+      if (!textarea) return;
+      textarea.focus();
+      textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+      resizeChatTextarea(textarea);
+    });
+  };
+
   const submit = async () => {
     if (isSubmitting || (!inputText.trim() && files.length === 0)) return;
+    // `/save name text` keeps a template instead of sending anything.
+    const saved = parseSaveCommand(inputText);
+    if (saved) {
+      setSnippets((current) => saveSnippet(current, saved.name, saved.body));
+      setDraft('');
+      onShowToast(t('snippet.saved', { name: saved.name }));
+      return;
+    }
     const submittedSessionId = sessionId;
     const submissionId = submissionIdRef.current + 1;
     submissionIdRef.current = submissionId;
@@ -344,29 +471,55 @@ const ChatComposerComponent: React.FC<ChatComposerProps> = ({
   };
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    // Enter while choosing an IME candidate picks the word, nothing more.
+    if (isImeComposingKey(event)) return;
     if (event.key === 'Tab' && event.shiftKey) return;
     if (preventTabFocusChange(event)) return;
+
+    if (isSnippetMenuOpen && snippetMatches.length > 0) {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        const step = event.key === 'ArrowDown' ? 1 : -1;
+        setSnippetIndex(
+          (current) =>
+            (current + step + snippetMatches.length) % snippetMatches.length,
+        );
+        return;
+      }
+      if ((event.key === 'Enter' && !event.shiftKey) || event.key === 'Tab') {
+        event.preventDefault();
+        const snippet = snippetMatches[snippetIndex] ?? snippetMatches[0];
+        if (snippet) applySnippet(snippet);
+        return;
+      }
+    }
+    if (isSnippetMenuOpen && event.key === 'Escape') {
+      event.preventDefault();
+      setSnippetMenuDismissed(true);
+      return;
+    }
 
     if (isMemberPickerOpen) {
       if (event.key === 'ArrowDown') {
         event.preventDefault();
         setActiveMemberPickerIndex((current) =>
-          members.length === 0 ? 0 : (current + 1) % members.length,
+          pickerMembers.length === 0 ? 0 : (current + 1) % pickerMembers.length,
         );
         return;
       }
       if (event.key === 'ArrowUp') {
         event.preventDefault();
         setActiveMemberPickerIndex((current) =>
-          members.length === 0
+          pickerMembers.length === 0
             ? 0
-            : (current - 1 + members.length) % members.length,
+            : (current - 1 + pickerMembers.length) % pickerMembers.length,
         );
         return;
       }
       if (event.key === 'Enter' && !event.shiftKey) {
         event.preventDefault();
-        const member = members[activeMemberPickerIndex] ?? members[0];
+        const member =
+          pickerMembers[activeMemberPickerIndex] ?? pickerMembers[0];
         if (member) insertMemberMention(member);
         else setIsMemberPickerOpen(false);
         return;
@@ -462,6 +615,59 @@ const ChatComposerComponent: React.FC<ChatComposerProps> = ({
           isPlanMode ? 'plan-mode-input-active' : ''
         }`}
       >
+        {isSnippetMenuOpen && (
+          <div
+            role="listbox"
+            className="paper-snippet-menu absolute bottom-full left-0 z-20 mb-2 w-72 rounded-lg border border-[var(--hairline-strong)] bg-[var(--surface-3)] p-1"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="px-2 py-1.5 text-[9px] font-semibold uppercase tracking-wider text-[var(--ink-tertiary)]">
+              {t('snippet.title')}
+            </div>
+            {snippetMatches.length === 0 ? (
+              <div className="px-2 py-1.5 text-[10px] text-[var(--ink-tertiary)]">
+                {t('snippet.none')}
+              </div>
+            ) : (
+              snippetMatches.map((snippet, index) => (
+                <div
+                  key={snippet.name}
+                  role="option"
+                  aria-selected={index === snippetIndex}
+                  onMouseEnter={() => setSnippetIndex(index)}
+                  onClick={() => applySnippet(snippet)}
+                  className={`group/snippet flex cursor-pointer items-start gap-2 rounded-md px-2 py-1.5 ${
+                    index === snippetIndex
+                      ? 'bg-[color-mix(in_srgb,var(--primary)_24%,var(--surface-3))]'
+                      : 'hover:bg-[color-mix(in_srgb,var(--primary)_12%,var(--surface-3))]'
+                  }`}
+                >
+                  <span className="shrink-0 font-mono text-[11px] font-semibold text-[var(--ink)]">
+                    /{snippet.name}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate text-[10px] text-[var(--ink-tertiary)]">
+                    {snippet.body}
+                  </span>
+                  <button
+                    type="button"
+                    className="shrink-0 rounded px-1 text-[10px] text-[var(--ink-tertiary)] opacity-0 hover:text-[var(--ink)] group-hover/snippet:opacity-100"
+                    title={t('snippet.delete')}
+                    aria-label={t('snippet.delete')}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      setSnippets((current) => deleteSnippet(current, snippet.name));
+                    }}
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              ))
+            )}
+            <div className="border-t border-[var(--hairline)] px-2 pt-1.5 pb-1 text-[10px] text-[var(--ink-tertiary)]">
+              {t('snippet.saveHint')}
+            </div>
+          </div>
+        )}
         <input
           ref={fileInputRef}
           type="file"
@@ -488,9 +694,22 @@ const ChatComposerComponent: React.FC<ChatComposerProps> = ({
             const cursor = event.target.selectionStart ?? nextValue.length;
             setDraft(nextValue);
             resizeChatTextarea(event.target);
-            if (cursor > 0 && nextValue[cursor - 1] === '@') {
+            setSnippetMenuDismissed(false);
+            setSnippetIndex(0);
+            // Follow the `@` word at the cursor; close once it ends or names
+            // no member (such as @all), so Enter sends instead of inserting
+            // the first member.
+            const query = mentionQueryAt(nextValue, cursor);
+            if (
+              query !== null &&
+              (query === '' || filterMentionMembers(members, query).length > 0)
+            ) {
+              setMentionQuery(query);
               setIsMemberPickerOpen(true);
               setActiveMemberPickerIndex(0);
+            } else if (isMemberPickerOpen && mentionQuery !== null) {
+              setIsMemberPickerOpen(false);
+              setMentionQuery(null);
             }
           }}
           onKeyDown={handleKeyDown}
@@ -589,6 +808,7 @@ const ChatComposerComponent: React.FC<ChatComposerProps> = ({
                   type="button"
                   onClick={(event) => {
                     event.stopPropagation();
+                    setMentionQuery(null);
                     setIsMemberPickerOpen((current) => !current);
                   }}
                   className="flex items-center gap-1.5 bg-[var(--surface-2)] border border-[var(--hairline)] px-2 py-1 rounded-md text-[11px] text-[var(--ink-muted)] font-mono hover:bg-[var(--surface-3)] cursor-pointer"
@@ -615,12 +835,12 @@ const ChatComposerComponent: React.FC<ChatComposerProps> = ({
                       compact
                       className="mb-1"
                     />
-                    {members.length === 0 ? (
+                    {pickerMembers.length === 0 ? (
                       <div className="px-2 py-2 text-[10px] text-[var(--ink-tertiary)]">
                         {t('noSessionMembers')}
                       </div>
                     ) : (
-                      members.map((member, index) => (
+                      pickerMembers.map((member, index) => (
                         <button
                           key={member.id}
                           type="button"

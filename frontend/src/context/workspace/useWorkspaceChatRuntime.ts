@@ -1,4 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
+import {
+  applyAgentDelta,
+  followLiveReply,
+  isAgentDeltaEvent,
+  resetLiveReplies,
+} from '@/lib/liveReplyStore';
 import type {
   BackendChatMessage,
   ChatRuntimeDelta,
@@ -386,6 +392,13 @@ export const useWorkspaceChatRuntime = (options: ChatRuntimeOptions) => {
         return;
       }
 
+      // Word-by-word reply text for the run's card; kept out of the messages.
+      const streamed = parsed as { type: string; session_id?: string };
+      if (isAgentDeltaEvent(streamed)) {
+        if (streamed.session_id === sid) applyAgentDelta(streamed);
+        return;
+      }
+
       if (
         parsed.type === 'runtime_resync_required' &&
         parsed.session_id === sid
@@ -399,6 +412,7 @@ export const useWorkspaceChatRuntime = (options: ChatRuntimeOptions) => {
       }
 
       if (parsed.type === 'agent_run_started' && parsed.session_id === sid) {
+        followLiveReply(parsed.run_id);
         registerRunDelivery(parsed);
         return;
       }
@@ -612,6 +626,9 @@ export const useWorkspaceChatRuntime = (options: ChatRuntimeOptions) => {
       ws.onmessage = handleMessage;
       ws.onopen = () => {
         reconnectAttempt = 0;
+        // The stream has no replay: drop word-by-word text that may now
+        // have a gap; running replies fall back to their activity lines.
+        resetLiveReplies();
         if (hasConnectedOnce) {
           dispatchChatDeliverySync({
             type: 'mark_needs_resync',

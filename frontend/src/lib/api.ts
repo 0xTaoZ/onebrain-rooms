@@ -1035,7 +1035,27 @@ export interface RenameDirectoryRequest {
   name: string;
 }
 
+export interface WorkspaceFileContent {
+  path: string;
+  content: string;
+  truncated: boolean;
+}
+
 export const filesystemApi = {
+  readWorkspaceFile: async (
+    sessionId: string,
+    path: string,
+    workspacePath?: string | null,
+  ): Promise<WorkspaceFileContent> => {
+    const r = await makeRequest(
+      `/api/filesystem/workspace-file${qs({
+        session_id: sessionId,
+        path,
+        workspace_path: workspacePath?.trim() || undefined,
+      })}`,
+    );
+    return handleApiResponse<WorkspaceFileContent>(r);
+  },
   listRoots: async (): Promise<DirectoryEntry[]> => {
     const r = await makeRequest("/api/filesystem/roots");
     return handleApiResponse<DirectoryEntry[]>(r);
@@ -1107,6 +1127,15 @@ export const filesystemApi = {
 // -----------------------------------------------------------------------------
 
 export const chatSessionsApi = {
+  /** The session's protocol work items (artifacts, conclusions), oldest first. */
+  workItems: async (
+    sessionId: string,
+  ): Promise<import("./sessionOverview").OverviewWorkItem[]> => {
+    const r = await makeRequest(
+      `/api/chat/sessions/${encodeURIComponent(sessionId)}/work-items`,
+    );
+    return handleApiResponse<import("./sessionOverview").OverviewWorkItem[]>(r);
+  },
   list: async (
     status?: ChatSessionStatus,
     projectId?: string,
@@ -1187,6 +1216,14 @@ export const chatSessionsApi = {
       { method: "POST", body: jsonBody(data) },
     );
     return handleApiResponse<CreatePresetSnapshotResponse>(r);
+  },
+  /** Remove every message and what came from them, keeping the chat and its members. */
+  clearHistory: async (sessionId: string): Promise<void> => {
+    const r = await makeRequest(
+      `/api/chat/sessions/${encodeURIComponent(sessionId)}/clear-history`,
+      { method: "POST" },
+    );
+    await handleApiResponse<void>(r);
   },
   archive: async (sessionId: string): Promise<BackendChatSession> => {
     const r = await makeRequest(
@@ -1592,8 +1629,11 @@ export const chatSchedulesApi = {
 
 export const quotaApi = {
   /** Subscription quota the agent CLIs recorded on this machine. */
-  list: async (): Promise<RuntimeQuota[]> =>
-    handleApiResponse<RuntimeQuota[]>(await makeRequest(`/api/agents/quota`)),
+  /** `refresh` re-reads sources that otherwise update only after a run (Antigravity). */
+  list: async (refresh = false): Promise<RuntimeQuota[]> =>
+    handleApiResponse<RuntimeQuota[]>(
+      await makeRequest(`/api/agents/quota${refresh ? '?refresh=true' : ''}`),
+    ),
   resetCooldown: async (scopeKey: string): Promise<boolean> =>
     handleApiResponse<boolean>(
       await makeRequest(
@@ -1805,7 +1845,55 @@ export const sessionAgentsApi = {
     );
     await handleApiResponse<void>(r);
   },
+  /** Start the member's next run in a fresh CLI session (history is kept). */
+  resetContext: async (sessionId: string, sessionAgentId: string): Promise<void> => {
+    const r = await makeRequest(
+      `/api/chat/sessions/${encodeURIComponent(sessionId)}/agents/${encodeURIComponent(
+        sessionAgentId,
+      )}/reset-context`,
+      { method: "POST" },
+    );
+    await handleApiResponse<void>(r);
+  },
+  cliSessions: async (
+    sessionId: string,
+    sessionAgentId: string,
+  ): Promise<MemberCliSessions> => {
+    const r = await makeRequest(
+      `/api/chat/sessions/${encodeURIComponent(sessionId)}/agents/${encodeURIComponent(
+        sessionAgentId,
+      )}/cli-sessions`,
+    );
+    return handleApiResponse<MemberCliSessions>(r);
+  },
+  resumeCliSession: async (
+    sessionId: string,
+    sessionAgentId: string,
+    id: string,
+  ): Promise<void> => {
+    const r = await makeRequest(
+      `/api/chat/sessions/${encodeURIComponent(sessionId)}/agents/${encodeURIComponent(
+        sessionAgentId,
+      )}/resume-cli-session`,
+      { method: "POST", body: JSON.stringify({ id }) },
+    );
+    await handleApiResponse<void>(r);
+  },
 };
+
+export interface CliSession {
+  source: "claude_code" | "codex";
+  id: string;
+  cwd: string | null;
+  title: string;
+  updated_at: string;
+}
+
+export interface MemberCliSessions {
+  source: "claude_code" | "codex" | null;
+  workspace_path: string | null;
+  sessions: CliSession[];
+}
 
 // -----------------------------------------------------------------------------
 // Skills

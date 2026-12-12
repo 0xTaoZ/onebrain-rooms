@@ -404,6 +404,33 @@ impl ChatSessionAgent {
         .await
     }
 
+    /// Point an idle (or dead) member at another CLI conversation in one
+    /// step: its next run resumes `agent_session_id`. Returns `None`, and
+    /// changes nothing, when the member is busy.
+    pub async fn bind_agent_session_if_idle(
+        pool: &SqlitePool,
+        id: Uuid,
+        agent_session_id: &str,
+    ) -> Result<Option<Self>, sqlx::Error> {
+        sqlx::query_as::<_, ChatSessionAgent>(&format!(
+            r#"
+            UPDATE chat_session_agents
+            SET state = 'idle',
+                pty_session_key = NULL,
+                agent_session_id = ?2,
+                agent_message_id = NULL,
+                updated_at = datetime('now', 'subsec')
+            WHERE id = ?1
+              AND state IN ('idle', 'dead')
+            {CHAT_SESSION_AGENT_RETURNING}
+            "#
+        ))
+        .bind(id)
+        .bind(agent_session_id)
+        .fetch_optional(pool)
+        .await
+    }
+
     pub async fn reset_runtime_state(
         pool: &SqlitePool,
         id: Uuid,

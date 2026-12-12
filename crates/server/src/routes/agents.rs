@@ -58,10 +58,21 @@ struct RuntimeRefreshQuery {
     workspace_path: Option<PathBuf>,
 }
 
+#[derive(Debug, Default, Deserialize)]
+struct QuotaQuery {
+    /// Re-read quota sources that are otherwise refreshed only after a run.
+    #[serde(default)]
+    refresh: bool,
+}
+
 /// Three-tier subscription quota & learned rate-limit state across CLIs.
 async fn get_quota(
     State(deployment): State<DeploymentImpl>,
+    Query(query): Query<QuotaQuery>,
 ) -> Result<ResponseJson<ApiResponse<Vec<services::services::quota::RuntimeQuota>>>, ApiError> {
+    if query.refresh {
+        services::services::quota::mark_agy_usage_stale();
+    }
     let quotas = services::services::quota::all_quotas_with_db(&deployment.db().pool).await;
     Ok(ResponseJson(ApiResponse::success(quotas)))
 }

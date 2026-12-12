@@ -13,7 +13,7 @@ use super::{AuthState, COOKIE, SESSION_TTL, hash, random_secret, same_hash};
 
 pub(super) async fn gate(
     State(auth): State<Arc<AuthState>>,
-    request: Request,
+    mut request: Request,
     next: Next,
 ) -> Response {
     if auth.stop.is_cancelled() {
@@ -104,13 +104,16 @@ pub(super) async fn gate(
             .body(Body::empty())
             .unwrap();
     }
+    request
+        .extensions_mut()
+        .insert(crate::middleware::LanVerifiedRequest);
     let mut response = next.run(request).await;
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
     response
         .headers_mut()
-        .insert(header::REFERRER_POLICY, "no-referrer".parse().unwrap());
+        .insert(header::REFERRER_POLICY, "same-origin".parse().unwrap());
     response
 }
 
@@ -120,6 +123,9 @@ fn blocked(path: &str) -> bool {
         || path.starts_with("/api/lan/")
         || path == "/api/admin"
         || path.starts_with("/api/admin/")
+        // Terminal conversations on the Mac list other projects' requests.
+        || (path.starts_with("/api/chat/sessions/")
+            && (path.ends_with("/cli-sessions") || path.ends_with("/resume-cli-session")))
         || matches!(
             path,
             "/api/filesystem/select-directory"
@@ -215,13 +221,17 @@ async fn pair(auth: Arc<AuthState>, request: Request) -> Response {
 
 fn login_form() -> Response {
     let css = include_str!("login.css");
+    let script = include_str!("login.js");
     let style_hash = base64::engine::general_purpose::STANDARD.encode(hash(css));
-    let html = include_str!("login.html").replace("{{CSS}}", css);
+    let script_hash = base64::engine::general_purpose::STANDARD.encode(hash(script));
+    let html = include_str!("login.html")
+        .replace("{{CSS}}", css)
+        .replace("{{SCRIPT}}", script);
     Response::builder()
         .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
         .header(header::CACHE_CONTROL, "no-store")
-        .header(header::REFERRER_POLICY, "no-referrer")
-        .header("content-security-policy", format!("default-src 'none'; style-src 'sha256-{style_hash}'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"))
+        .header(header::REFERRER_POLICY, "same-origin")
+        .header("content-security-policy", format!("default-src 'none'; style-src 'sha256-{style_hash}'; script-src 'sha256-{script_hash}'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"))
         .body(Body::from(html))
         .unwrap()
 }

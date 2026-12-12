@@ -1,6 +1,9 @@
 import { resolveUserMessageMentions } from "@/lib/userMessageRouting";
 import { modelDiffers } from "@/lib/mappers";
 import { PaperChatHeader } from "@/components/PaperChatHeader";
+import { SessionOverviewDrawer } from "@/components/SessionOverviewDrawer";
+import { WorkspaceFilePreview } from "@/components/WorkspaceFilePreview";
+import { isLocalDesktopOrigin } from "@/lib/lanApi";
 import { runtimeModelLabel } from "@/lib/runtimeModelLabel";
 import { AgentCharacterAvatar } from "@/components/AgentCharacterAvatar";
 import { NeedsAckError } from "@/lib/chatQueueApi";
@@ -13,6 +16,16 @@ import React, {
   useLayoutEffect,
 } from "react";
 import { useWorkspace } from "@/context/WorkspaceContext";
+import {
+  applyChatClear,
+  nextChatClearPoint,
+  useChatClearedAt,
+} from "@/context/workspace/chatScreenClear";
+import { hideRecoveredRetryNotices } from "@/lib/protocolRetryNotices";
+import { countUnseen, finishedReplyIds } from "@/lib/unseenReplies";
+import { messagesWithReplies, roundMessages } from "@/lib/roundFocus";
+import { buildMarkdownDraft } from "@/lib/markdownDraft";
+import { copyPlainText } from "@/lib/clipboard";
 import { useAppScale } from "@/context/AppScaleContext";
 import {
   Plus,
@@ -31,6 +44,10 @@ import {
   Undo2,
   Columns2,
   Brain,
+  ArrowDown,
+  FilePlus,
+  Focus,
+  Forward,
 } from "lucide-react";
 import { ResourceStateNotice } from "@/components/ResourceState";
 import { ScrollArea } from "@/components/ScrollArea";
@@ -198,6 +215,14 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
   const [quotedMessage, setQuotedMessage] =
     useState<QuotedMessageReference | null>(null);
   const [composerFocusRequestKey, setComposerFocusRequestKey] = useState(0);
+  // "Forward to a member": quote the reply and start the draft with @name.
+  const [composerPrefill, setComposerPrefill] = useState<{
+    key: number;
+    text: string;
+  } | null>(null);
+  const [forwardMenuMessageId, setForwardMenuMessageId] = useState<
+    string | null
+  >(null);
   const [attachmentImagePreview, setAttachmentImagePreview] =
     useState<AttachmentImagePreview | null>(null);
   const [relatedFilesWidth, setRelatedFilesWidth] = useState(
@@ -268,7 +293,7 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
   const mainAgentHandle =
     mainAgentName ?? sidebarMembers[0]?.name ?? "@agent";
   const normalizedMainAgentHandle = normalizeMentionHandle(mainAgentHandle);
-  const displayedMessages = selectedSidebarMember
+  const memberFilteredMessages = selectedSidebarMember
     ? messages.filter((message) => {
         if (!message.isUser) {
           return message.sessionAgentId
@@ -293,6 +318,40 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
         );
       })
     : messages;
+  // "Clear screen" hides what came before without deleting it. Retry notices
+  // whose retry has already replied are dropped too.
+  const [chatClearedAt, setChatClearedAt] = useChatClearedAt(activeSessionId);
+  // "Only this round": one question and everything answering it, ignoring
+  // the member filter and the clear point while it is on.
+  const [focusedRoundId, setFocusedRoundId] = useState<string | null>(null);
+  const [overviewOpen, setOverviewOpen] = useState(false);
+  const roundRootIds = useMemo(() => messagesWithReplies(messages), [messages]);
+  const {
+    visible: displayedMessages,
+    hiddenCount: hiddenMessageCount,
+  } = useMemo(
+    () =>
+      focusedRoundId
+        ? {
+            visible: hideRecoveredRetryNotices(
+              roundMessages(messages, focusedRoundId),
+            ),
+            hiddenCount: 0,
+          }
+        : applyChatClear(
+            hideRecoveredRetryNotices(memberFilteredMessages),
+            chatClearedAt,
+          ),
+    [focusedRoundId, messages, memberFilteredMessages, chatClearedAt],
+  );
+  const chatClearNext = useMemo(
+    () => nextChatClearPoint(messages, chatClearedAt),
+    [messages, chatClearedAt],
+  );
+  const toggleChatScreenClear = useCallback(() => {
+    if (chatClearNext.kind === "clear") setChatClearedAt(chatClearNext.point);
+    else if (chatClearNext.kind === "restore") setChatClearedAt(null);
+  }, [chatClearNext, setChatClearedAt]);
   const compareGroupsBySourceId = useMemo(
     () => buildCompareReplyGroups(displayedMessages),
     [displayedMessages],
@@ -307,7 +366,7 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
   }, []);
   const handleAdoptComparedReply = useCallback(
     async (question: string, winner: Message, peers: Message[]) => {
-      const zh = locale === "zh";
+      const zh = (locale === "zh" || locale === "zh-TW");
       setAdoptingReplyId(winner.id);
       try {
         const res = await brainApi.adoptDecision({
@@ -323,7 +382,7 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
         setAdoptedReplyIds((prev) => new Set(prev).add(winner.id));
         showToast(
           zh
-            ? `已采纳并写入共享大脑: ${res.path}`
+            ? (locale === "zh-TW" ? `已採納並寫入共享大腦: ${res.path}` : `已采纳并写入共享大脑: ${res.path}`)
             : `Adopted into Team brain: ${res.path}`,
         );
       } catch (err) {
@@ -334,6 +393,69 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
     },
     [locale, showToast],
   );
+  // "Save to Team brain" for any reply: kept as a decision entry with the
+  // question it answered. The member's name is in the title so replies of
+  // several members to one question get their own entries.
+  const [savingToBrainId, setSavingToBrainId] = useState<string | null>(null);
+  const [savedToBrainIds, setSavedToBrainIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const handleSaveReplyToBrain = useCallback(
+    async (reply: Message) => {
+      const question =
+        messages.find((message) => message.id === reply.sourceMessageId)
+          ?.text ?? "";
+      const name = displayChatSenderName(reply.sender);
+      const words = (question || reply.replyText || reply.text)
+        .trim()
+        .split(/\s+/)
+        .slice(0, 8)
+        .join(" ");
+      setSavingToBrainId(reply.id);
+      try {
+        const res = await brainApi.adoptDecision({
+          title: `${words} (${name})`,
+          winner_agent: reply.sender,
+          winner_model: reply.model ?? null,
+          question,
+          answer: reply.replyText ?? reply.text,
+          alternatives: [],
+        });
+        setSavedToBrainIds((prev) => new Set(prev).add(reply.id));
+        showToast(t("message.savedToBrain", { path: res.path }));
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : String(err), "error");
+      } finally {
+        setSavingToBrainId(null);
+      }
+    },
+    [messages, showToast, t],
+  );
+  // "Collect into a Markdown draft": pick replies, preview and edit the
+  // Markdown, then copy it or put it in the composer for a member to save.
+  const [draftPickIds, setDraftPickIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const [markdownDraftText, setMarkdownDraftText] = useState<string | null>(
+    null,
+  );
+  const toggleDraftPick = useCallback((messageId: string) => {
+    setDraftPickIds((current) => {
+      const next = new Set(current);
+      if (next.has(messageId)) next.delete(messageId);
+      else next.add(messageId);
+      return next;
+    });
+  }, []);
+  const openMarkdownDraft = useCallback(() => {
+    setMarkdownDraftText(
+      buildMarkdownDraft(messages, draftPickIds, {
+        title: t("draft.title"),
+        question: t("draft.question"),
+      }),
+    );
+  }, [draftPickIds, messages, t]);
+  const closeMarkdownDraft = useCallback(() => setMarkdownDraftText(null), []);
   const workflowCardMessageIds = useMemo(
     () =>
       messages
@@ -547,6 +669,12 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
   useShortcutScope('session-workspace', {
     active: Boolean(activeSessionId),
     rootRef: workspaceRootRef,
+  });
+  // Global scope so it also works while typing in the chat box.
+  useCommandHandler('chat.screen.clear', {
+    scope: "global",
+    enabled: Boolean(activeSessionId),
+    execute: toggleChatScreenClear,
   });
   useCommandHandler('sidebar.right.toggle', {
     scope: "page",
@@ -774,9 +902,83 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
     chatEndRef.current?.scrollIntoView({ behavior: "auto", block: "end" });
   }, []);
 
+  // Replies that arrived while the reader was scrolled up, for the
+  // "N new replies" button; reaching the bottom marks them seen.
+  const replyIds = useMemo(
+    () => finishedReplyIds(displayedMessages),
+    [displayedMessages],
+  );
+  const seenReplyIdsRef = useRef<Set<string>>(new Set());
+  const [unseenReplyCount, setUnseenReplyCount] = useState(0);
+  const markRepliesSeen = useCallback(() => {
+    for (const id of replyIds) seenReplyIdsRef.current.add(id);
+    setUnseenReplyCount(0);
+  }, [replyIds]);
+
   const handleChatScroll = useCallback(() => {
     chatAutoFollowRef.current = isChatScrolledToBottom();
-  }, [isChatScrolledToBottom]);
+    if (chatAutoFollowRef.current) markRepliesSeen();
+  }, [isChatScrolledToBottom, markRepliesSeen]);
+
+  // Entering the round view starts at its question; leaving it returns to
+  // where the reader was, following new messages again if they were.
+  const roundReturnRef = useRef<{ scrollTop: number; follow: boolean } | null>(
+    null,
+  );
+  const roundScrollPendingRef = useRef<"enter" | "exit" | null>(null);
+  const enterRoundFocus = useCallback((messageId: string) => {
+    const element = chatMessagesScrollRef.current;
+    if (!roundReturnRef.current) {
+      roundReturnRef.current = {
+        scrollTop: element?.scrollTop ?? 0,
+        follow: chatAutoFollowRef.current,
+      };
+    }
+    chatAutoFollowRef.current = false;
+    roundScrollPendingRef.current = "enter";
+    setFocusedRoundId(messageId);
+  }, []);
+  const exitRoundFocus = useCallback(() => {
+    chatAutoFollowRef.current = false;
+    roundScrollPendingRef.current = "exit";
+    setFocusedRoundId(null);
+  }, []);
+  useLayoutEffect(() => {
+    const pending = roundScrollPendingRef.current;
+    if (!pending) return;
+    roundScrollPendingRef.current = null;
+    const element = chatMessagesScrollRef.current;
+    if (pending === "enter") {
+      if (element) element.scrollTop = 0;
+      return;
+    }
+    const saved = roundReturnRef.current;
+    roundReturnRef.current = null;
+    if (saved?.follow) {
+      chatAutoFollowRef.current = true;
+      chatEndRef.current?.scrollIntoView({ behavior: "auto", block: "end" });
+    } else if (element && saved) {
+      element.scrollTop = saved.scrollTop;
+    }
+  }, [focusedRoundId]);
+  // Escape leaves the round view, unless the reader is typing.
+  useEffect(() => {
+    if (!focusedRoundId) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("input, textarea, [contenteditable='true']")) return;
+      exitRoundFocus();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [focusedRoundId, exitRoundFocus]);
+
+  const jumpToNewReplies = useCallback(() => {
+    chatAutoFollowRef.current = true;
+    chatEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    markRepliesSeen();
+  }, [markRepliesSeen]);
 
   const handleChatWheel = useCallback(
     (event: React.WheelEvent<HTMLDivElement>) => {
@@ -802,13 +1004,31 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
     if (sessionChanged) {
       chatAutoFollowRef.current = true;
       scrollChatToBottom();
+      for (const id of replyIds) seenReplyIdsRef.current.add(id);
+      setUnseenReplyCount(0);
       return;
     }
 
     if (chatAutoFollowRef.current) {
       scrollChatToBottom();
+      for (const id of replyIds) seenReplyIdsRef.current.add(id);
+      setUnseenReplyCount(0);
+    } else {
+      setUnseenReplyCount(countUnseen(replyIds, seenReplyIdsRef.current));
     }
-  }, [activeSessionId, messages, scrollChatToBottom]);
+  }, [activeSessionId, messages, replyIds, scrollChatToBottom]);
+
+  // A live reply grows word by word without changing the message list, so
+  // follow its height too while the reader is at the bottom.
+  useEffect(() => {
+    const content = chatEndRef.current?.parentElement;
+    if (!content || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (chatAutoFollowRef.current) scrollChatToBottom();
+    });
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, [activeSessionId, scrollChatToBottom]);
 
   useEffect(
     () => () => {
@@ -822,6 +1042,12 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
   useEffect(() => {
     setCopiedMessageId(null);
     setQuotedMessage(null);
+    setForwardMenuMessageId(null);
+    setFocusedRoundId(null);
+    roundReturnRef.current = null;
+    setDraftPickIds(new Set());
+    setMarkdownDraftText(null);
+    setOverviewOpen(false);
     setSelectedSidebarMemberId(null);
     setStoppingSessionAgentIds({});
   }, [activeSessionId]);
@@ -1042,7 +1268,7 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
     try {
       await deleteQueuedMessage(sessionId, queueId);
     } catch {
-      showToast("删除排队消息失败");
+      showToast((locale === "zh-TW" ? "刪除排隊訊息失敗" : "删除排队消息失败"));
     } finally {
       setQueueActionPending(queueId, false);
     }
@@ -1058,7 +1284,7 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
     try {
       await continueMemberQueue(sessionId, sessionAgentId);
     } catch {
-      showToast("继续执行队列失败");
+      showToast((locale === "zh-TW" ? "繼續執行佇列失敗" : "继续执行队列失败"));
     } finally {
       setQueueActionPending(actionId, false);
     }
@@ -1072,6 +1298,16 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
           .getElementById(`chat-message-${messageId}`)
           ?.scrollIntoView({ behavior: "smooth", block: "center" });
 
+      // A message outside the round view: leave it to show the message.
+      if (
+        focusedRoundId &&
+        !displayedMessages.some((message) => message.id === messageId)
+      ) {
+        roundReturnRef.current = null;
+        setFocusedRoundId(null);
+        window.requestAnimationFrame(scrollToMessage);
+        return;
+      }
       if (selectedSidebarMemberId) {
         setSelectedSidebarMemberId(null);
         window.requestAnimationFrame(scrollToMessage);
@@ -1079,7 +1315,7 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
       }
       scrollToMessage();
     },
-    [selectedSidebarMemberId],
+    [displayedMessages, focusedRoundId, selectedSidebarMemberId],
   );
 
   // Set when the last undo found files edited after the run; the next click forces it.
@@ -1153,6 +1389,29 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
     setComposerFocusRequestKey((key) => key + 1);
   };
 
+  // Any click elsewhere closes the forward menu.
+  useEffect(() => {
+    if (!forwardMenuMessageId) return;
+    const close = () => setForwardMenuMessageId(null);
+    document.addEventListener("click", close);
+    return () => document.removeEventListener("click", close);
+  }, [forwardMenuMessageId]);
+
+  const handleForwardAgentMessage = (
+    messageId: string,
+    sender: string,
+    text: string,
+    memberName: string,
+  ) => {
+    setForwardMenuMessageId(null);
+    handleQuoteAgentMessage(messageId, sender, text);
+    // Member names already carry their "@".
+    setComposerPrefill((current) => ({
+      key: (current?.key ?? 0) + 1,
+      text: `@${memberName.replace(/^@/, "")} `,
+    }));
+  };
+
   const handleStopAgentMessage = async (
     sessionAgentId: string,
     runId?: string,
@@ -1186,18 +1445,28 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
 
   const { requestDispatchAcknowledgement } = useWorkspace();
 
+  // Independent answers: while on, each message sent asks every member for
+  // their own answer, hiding the others' replies to it. Off in a new chat.
+  const [independentRound, setIndependentRound] = useState(false);
+  useEffect(() => setIndependentRound(false), [activeSessionId]);
+
   const handleComposerSubmit = useCallback(
     async (
       payload: ChatComposerSubmit,
     ): Promise<ChatComposerSubmitResult> => {
       if (payload.sessionId !== activeSessionId) return "rejected";
       chatAutoFollowRef.current = true;
+      // A new message starts a new round: leave "only this round" so it
+      // and its replies show, and follow them at the bottom.
+      roundReturnRef.current = null;
+      setFocusedRoundId(null);
 
       if (payload.files.length === 0) {
         if (payload.quotedMessageId !== quotedMessage?.id) return "rejected";
         sendMessage(payload.text, {
           chatInputMode: payload.inputMode,
           ...(quotedMessage ? { quotedMessage } : {}),
+          ...(independentRound ? { independent: true } : {}),
         });
         return "accepted";
       }
@@ -1245,6 +1514,7 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
     },
     [
       activeSessionId,
+      independentRound,
       requestDispatchAcknowledgement,
       ensureWorkflowRouteToMainAgent,
       locale,
@@ -1302,6 +1572,23 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
     [activeSessionId, currentWorkspacePath, showToast],
   );
 
+  // Files a reply mentioned without a diff open in an in-chat preview, which
+  // also works from a phone over remote access.
+  // Each preview remembers the chat it was opened from, so a slow lookup
+  // that answers after the reader switched chats shows nothing.
+  const [previewFile, setPreviewFile] = useState<{
+    sessionId: string | null;
+    path: string;
+    workspacePath?: string | null;
+  } | null>(null);
+  useEffect(() => setPreviewFile(null), [activeSessionId]);
+  const previewArtifact = useCallback(
+    (path: string, workspacePath?: string | null) =>
+      setPreviewFile({ sessionId: activeSessionId, path, workspacePath }),
+    [activeSessionId],
+  );
+  const closePreview = useCallback(() => setPreviewFile(null), []);
+
   const handleOpenArtifact = useCallback(
     (file: AgentFileRow) => {
       const path = file.path;
@@ -1310,7 +1597,7 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
         file.supplementary ||
         file.hasDiff === false
       ) {
-        openArtifactInExplorer(path, file.workspacePath);
+        previewArtifact(path, file.workspacePath);
         return;
       }
 
@@ -1341,20 +1628,20 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
                 normalizeArtifactPath(path),
             );
             if (!match || !openRunDiff(match)) {
-              openArtifactInExplorer(path, file.workspacePath);
+              previewArtifact(path, file.workspacePath);
             }
           })
           .catch(() => {
-            openArtifactInExplorer(path, file.workspacePath);
+            previewArtifact(path, file.workspacePath);
           });
         return;
       }
-      openArtifactInExplorer(path, file.workspacePath);
+      previewArtifact(path, file.workspacePath);
     },
     [
       onOpenDiffTab,
       activeSessionId,
-      openArtifactInExplorer,
+      previewArtifact,
     ],
   );
 
@@ -1513,7 +1800,7 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
           </div>
         </div>
       )}
-      {theme === "paper" && <PaperChatHeader filesAvailable={canFitRelatedFiles} filesOpen={isRelatedFilesOpen} onToggleFiles={() => setIsRelatedFilesOpen(value => !value)} />}
+      {theme === "paper" && <PaperChatHeader filesAvailable={canFitRelatedFiles} filesOpen={isRelatedFilesOpen} onToggleFiles={() => setIsRelatedFilesOpen(value => !value)} screenCleared={chatClearNext.kind === "restore"} onToggleScreenClear={toggleChatScreenClear} onToggleOverview={sessionsAsync.source === "api" ? () => setOverviewOpen(value => !value) : undefined} />}
       <div
         data-paper-chat-grid={theme === "paper" ? "true" : undefined}
         style={
@@ -1601,11 +1888,36 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
                 onRetry={() => void refreshMessages()}
               />
             )}
-            {displayedMessages.length === 0 && activeSessionId && sessionsAsync.source === "api" && (
+            {focusedRoundId && (
+              <div className="paper-chat-round sticky top-0 z-10 flex items-center justify-center gap-2 bg-[var(--paper,var(--surface))] py-2 text-[12px] text-[var(--ink-tertiary)]">
+                <Focus className="h-3.5 w-3.5" />
+                <span>{t("chat.round.banner", { count: displayedMessages.length })}</span>
+                <button
+                  type="button"
+                  className="rounded px-1.5 py-0.5 text-[var(--primary)] hover:bg-[var(--surface-2)]"
+                  onClick={exitRoundFocus}
+                >
+                  {t("chat.round.exit")}
+                </button>
+              </div>
+            )}
+            {hiddenMessageCount > 0 && (
+              <div className="paper-chat-cleared flex items-center justify-center gap-2 py-2 text-[12px] text-[var(--ink-tertiary)]">
+                <span>{t("chat.screenClear.hidden", { count: hiddenMessageCount })}</span>
+                <button
+                  type="button"
+                  className="rounded px-1.5 py-0.5 text-[var(--primary)] hover:bg-[var(--surface-2)]"
+                  onClick={() => setChatClearedAt(null)}
+                >
+                  {t("chat.screenClear.restore")}
+                </button>
+              </div>
+            )}
+            {displayedMessages.length === 0 && hiddenMessageCount === 0 && activeSessionId && sessionsAsync.source === "api" && (
               <EmptyChatExamples
                 sessionId={activeSessionId}
                 memberNames={members.map((member) => member.name.replace(/^@/, ""))}
-                zh={locale === "zh"}
+                locale={locale}
                 onPick={notifyChatInputPrefill}
               />
             )}
@@ -1636,15 +1948,15 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
                       className="font-semibold text-[var(--ink)]"
                       style={{ fontSize: `${chatMessageFontSize}px` }}
                     >
-                      {msg.isUser ? (theme === "paper" ? (locale === "zh" ? "你" : "You") : "you") : displayChatSenderName(msg.sender)}
+                      {msg.isUser ? (theme === "paper" ? ((locale === "zh" || locale === "zh-TW") ? "你" : "You") : "you") : displayChatSenderName(msg.sender)}
                     </span>
                     {/* Show a chosen model; a bare runtime id (CLAUDE_CODE) adds nothing next to the name. */}
                     {msg.model && !/^[A-Z][A-Z0-9_]*$/.test(msg.model) && (
                       modelDiffers(msg.requestedModel, msg.model) ? (
                         <span
                           className="rounded-md bg-[#fff1d6] px-1.5 py-0.5 text-[10px] text-[#8a5a00] shrink-0 select-text"
-                          title={locale === "zh"
-                            ? `你选的是 ${msg.requestedModel}，CLI 实际用了 ${msg.model}`
+                          title={(locale === "zh" || locale === "zh-TW")
+                            ? (locale === "zh-TW" ? `你選的是 ${msg.requestedModel}，CLI 實際用了 ${msg.model}` : `你选的是 ${msg.requestedModel}，CLI 实际用了 ${msg.model}`)
                             : `You picked ${msg.requestedModel}; the CLI ran ${msg.model}`}
                         >
                           {runtimeModelLabel(msg.model)} ≠ {runtimeModelLabel(msg.requestedModel ?? "")}
@@ -1655,7 +1967,25 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
                         </span>
                       )
                     )}
-                    <span className="text-[10px] font-mono text-[var(--ink-tertiary)] ml-auto">
+                    {msg.isUser && roundRootIds.has(msg.id) && focusedRoundId !== msg.id && (
+                      <button
+                        type="button"
+                        onClick={() => enterRoundFocus(msg.id)}
+                        className="paper-round-focus ml-auto flex items-center gap-1 rounded-sm px-1 text-[10px] text-[var(--ink-tertiary)] opacity-0 transition hover:text-[var(--primary)] focus-visible:opacity-100 group-hover/message:opacity-100"
+                        title={t("chat.round.focus")}
+                        aria-label={t("chat.round.focus")}
+                      >
+                        <Focus className="h-3 w-3" />
+                        <span>{t("chat.round.focus")}</span>
+                      </button>
+                    )}
+                    <span
+                      className={`text-[10px] font-mono text-[var(--ink-tertiary)] ${
+                        msg.isUser && roundRootIds.has(msg.id) && focusedRoundId !== msg.id
+                          ? ""
+                          : "ml-auto"
+                      }`}
+                    >
                       {formatMessageTime(msg.time)}
                     </span>
                   </div>
@@ -1722,7 +2052,7 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
                       {compareGroupsBySourceId.has(msg.id) && (() => {
                         const group = compareGroupsBySourceId.get(msg.id)!;
                         const isExpanded = expandedCompareIds.has(msg.id);
-                        const zh = locale === "zh";
+                        const zh = (locale === "zh" || locale === "zh-TW");
                         return (
                           <div className="mt-2">
                             <button
@@ -1733,9 +2063,9 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
                               <Columns2 className="h-3.5 w-3.5 shrink-0" />
                               <span>
                                 {isExpanded
-                                  ? (zh ? "收起对比" : "Hide compare")
+                                  ? (zh ? (locale === "zh-TW" ? "收起對比" : "收起对比") : "Hide compare")
                                   : (zh
-                                      ? `并排对比 ${group.replies.length} 份回答`
+                                      ? (locale === "zh-TW" ? `並排對比 ${group.replies.length} 份回答` : `并排对比 ${group.replies.length} 份回答`)
                                       : `Compare ${group.replies.length} replies`)}
                               </span>
                             </button>
@@ -1789,10 +2119,10 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
                                         >
                                           {isAdopted ? <Check size={12} /> : <Brain size={12} />}
                                           {isAdopted
-                                            ? (zh ? "已写入大脑" : "Saved to brain")
+                                            ? (zh ? (locale === "zh-TW" ? "已寫入大腦" : "已写入大脑") : "Saved to brain")
                                             : isAdopting
-                                              ? (zh ? "写入中…" : "Saving…")
-                                              : (zh ? "采纳并记入大脑" : "Adopt to brain")}
+                                              ? (zh ? (locale === "zh-TW" ? "寫入中…" : "写入中…") : "Saving…")
+                                              : (zh ? (locale === "zh-TW" ? "採納並記入大腦" : "采纳并记入大脑") : "Adopt to brain")}
                                         </button>
                                         <button
                                           type="button"
@@ -1990,7 +2320,11 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
                       type="button"
                       onClick={(event) => {
                         event.stopPropagation();
-                        handleQuoteAgentMessage(msg.id, msg.sender, msg.text);
+                        handleQuoteAgentMessage(
+                          msg.id,
+                          msg.sender,
+                          msg.replyText ?? msg.text,
+                        );
                       }}
                       className="flex h-6 w-6 items-center justify-center rounded-sm text-[var(--ink-tertiary)] transition hover:bg-[var(--surface-2)] hover:text-[var(--ink-subtle)]"
                       title={t("message.quote")}
@@ -1998,6 +2332,109 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
                     >
                       <Quote className="h-3 w-3" />
                     </button>
+                    {members.some(
+                      (member) =>
+                        normalizeMentionHandle(member.name) !==
+                        normalizeMentionHandle(msg.sender),
+                    ) && (
+                      <div className="relative">
+                        <button
+                          type="button"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setForwardMenuMessageId((current) =>
+                              current === msg.id ? null : msg.id,
+                            );
+                          }}
+                          className="flex h-6 w-6 items-center justify-center rounded-sm text-[var(--ink-tertiary)] transition hover:bg-[var(--surface-2)] hover:text-[var(--ink-subtle)]"
+                          title={t("message.forward")}
+                          aria-label={t("message.forward")}
+                          aria-expanded={forwardMenuMessageId === msg.id}
+                        >
+                          <Forward className="h-3 w-3" />
+                        </button>
+                        {forwardMenuMessageId === msg.id && (
+                          <div
+                            role="menu"
+                            className="paper-forward-menu absolute right-0 top-7 z-20 min-w-[140px] rounded-md border border-[var(--line)] bg-[var(--surface,var(--paper))] py-1 shadow-md"
+                            onClick={(event) => event.stopPropagation()}
+                          >
+                            {members
+                              .filter(
+                                (member) =>
+                                  normalizeMentionHandle(member.name) !==
+                                  normalizeMentionHandle(msg.sender),
+                              )
+                              .map((member) => (
+                                <button
+                                  key={member.id}
+                                  type="button"
+                                  role="menuitem"
+                                  className="block w-full px-3 py-1.5 text-left text-[12px] text-[var(--ink)] hover:bg-[var(--surface-2)]"
+                                  onClick={() =>
+                                    handleForwardAgentMessage(
+                                      msg.id,
+                                      msg.sender,
+                                      msg.replyText ?? msg.text,
+                                      member.name,
+                                    )
+                                  }
+                                >
+                                  {t("message.forwardTo", {
+                                    name: member.name.replace(/^@/, ""),
+                                  })}
+                                </button>
+                              ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    {!msg.isAgentRunning && (
+                      <button
+                        type="button"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          toggleDraftPick(msg.id);
+                        }}
+                        className={`flex h-6 w-6 items-center justify-center rounded-sm transition hover:bg-[var(--surface-2)] ${
+                          draftPickIds.has(msg.id)
+                            ? "text-[var(--primary)]"
+                            : "text-[var(--ink-tertiary)] hover:text-[var(--ink-subtle)]"
+                        }`}
+                        title={t(
+                          draftPickIds.has(msg.id) ? "draft.unpick" : "draft.pick",
+                        )}
+                        aria-label={t("draft.pick")}
+                        aria-pressed={draftPickIds.has(msg.id)}
+                      >
+                        <FilePlus className="h-3 w-3" />
+                      </button>
+                    )}
+                    {!msg.isAgentRunning && sessionsAsync.source === "api" && (
+                      <button
+                        type="button"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          if (!savedToBrainIds.has(msg.id)) {
+                            void handleSaveReplyToBrain(msg);
+                          }
+                        }}
+                        disabled={savingToBrainId === msg.id}
+                        className="flex h-6 w-6 items-center justify-center rounded-sm text-[var(--ink-tertiary)] transition hover:bg-[var(--surface-2)] hover:text-[var(--ink-subtle)] disabled:opacity-50"
+                        title={t(
+                          savedToBrainIds.has(msg.id)
+                            ? "message.savedToBrainShort"
+                            : "message.saveToBrain",
+                        )}
+                        aria-label={t("message.saveToBrain")}
+                      >
+                        {savedToBrainIds.has(msg.id) ? (
+                          <Check className="h-3 w-3 text-[var(--success)]" />
+                        ) : (
+                          <Brain className="h-3 w-3" />
+                        )}
+                      </button>
+                    )}
                     {!msg.isAgentRunning &&
                       msg.runId &&
                       currentWorkspacePath &&
@@ -2030,6 +2467,119 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
             ))}
             <div ref={chatEndRef} />
           </ScrollArea>
+          {previewFile &&
+            activeSessionId &&
+            previewFile.sessionId === activeSessionId && (
+            <WorkspaceFilePreview
+              sessionId={activeSessionId}
+              path={previewFile.path}
+              workspacePath={previewFile.workspacePath}
+              t={t}
+              onClose={closePreview}
+              onReveal={
+                isLocalDesktopOrigin()
+                  ? () =>
+                      openArtifactInExplorer(
+                        previewFile.path,
+                        previewFile.workspacePath,
+                      )
+                  : undefined
+              }
+              onCopied={(ok) =>
+                showToast(ok ? t("filePreview.copied") : t("filePreview.copyFailed"))
+              }
+            />
+          )}
+          {overviewOpen && activeSessionId && (
+            <SessionOverviewDrawer
+              sessionId={activeSessionId}
+              members={members}
+              t={t}
+              onClose={() => setOverviewOpen(false)}
+              onOpenFile={(path) => previewArtifact(path)}
+            />
+          )}
+          {draftPickIds.size > 0 && markdownDraftText === null && (
+            <div className="paper-draft-bar absolute bottom-3 right-3 z-10 flex items-center gap-2 rounded-full border border-[var(--line)] bg-[var(--surface,var(--paper))] px-3 py-1.5 text-[12px] text-[var(--ink)] shadow-md">
+              <FilePlus className="h-3.5 w-3.5 text-[var(--primary)]" />
+              <span>{t("draft.picked", { count: draftPickIds.size })}</span>
+              <button
+                type="button"
+                className="rounded px-1.5 py-0.5 text-[var(--primary)] hover:bg-[var(--surface-2)]"
+                onClick={openMarkdownDraft}
+              >
+                {t("draft.preview")}
+              </button>
+              <button
+                type="button"
+                className="rounded px-1.5 py-0.5 text-[var(--ink-tertiary)] hover:bg-[var(--surface-2)]"
+                onClick={() => setDraftPickIds(new Set())}
+              >
+                {t("draft.clear")}
+              </button>
+            </div>
+          )}
+          {markdownDraftText !== null && (
+            <div className="paper-draft-preview absolute inset-x-3 bottom-3 top-12 z-20 flex flex-col gap-2 rounded-lg border border-[var(--hairline-strong)] bg-[var(--surface,var(--paper))] p-3 shadow-lg">
+              <div className="flex items-center gap-2 text-[12px] font-semibold text-[var(--ink)]">
+                <FilePlus className="h-3.5 w-3.5" />
+                <span className="flex-1">{t("draft.previewTitle", { count: draftPickIds.size })}</span>
+                <button
+                  type="button"
+                  className="flex h-6 w-6 items-center justify-center rounded text-[var(--ink-tertiary)] hover:bg-[var(--surface-2)]"
+                  onClick={closeMarkdownDraft}
+                  aria-label={t("draft.close")}
+                  title={t("draft.close")}
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <textarea
+                className="min-h-0 flex-1 resize-none rounded-md border border-[var(--hairline)] bg-[var(--surface-1)] p-2 font-mono text-[12px] leading-relaxed text-[var(--ink)] outline-none focus:border-[var(--primary)]"
+                value={markdownDraftText}
+                onChange={(event) => setMarkdownDraftText(event.target.value)}
+                spellCheck={false}
+              />
+              <div className="flex items-center justify-end gap-2 text-[12px]">
+                <button
+                  type="button"
+                  className="ui-btn"
+                  onClick={() => {
+                    void copyPlainText(markdownDraftText).then((ok) =>
+                      showToast(t(ok ? "draft.copied" : "message.copyFailed")),
+                    );
+                  }}
+                >
+                  {t("draft.copy")}
+                </button>
+                <button
+                  type="button"
+                  className="ui-btn ui-btn-primary"
+                  onClick={() => {
+                    const text = markdownDraftText;
+                    setComposerPrefill((current) => ({
+                      key: (current?.key ?? 0) + 1,
+                      text: `${t("draft.composerLead")}\n\n${text}\n`,
+                    }));
+                    setMarkdownDraftText(null);
+                    setDraftPickIds(new Set());
+                  }}
+                >
+                  {t("draft.toComposer")}
+                </button>
+              </div>
+            </div>
+          )}
+          {unseenReplyCount > 0 && (
+            <button
+              type="button"
+              className="paper-chat-new-replies absolute bottom-3 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1 rounded-full border border-[var(--line)] bg-[var(--surface,var(--paper))] px-3 py-1.5 text-[12px] text-[var(--ink)] shadow-md transition hover:bg-[var(--surface-hover,var(--paper))]"
+              onClick={jumpToNewReplies}
+            >
+              {t("chat.newReplies", { count: unseenReplyCount })}
+              <ArrowDown size={13} />
+            </button>
+          )}
           </div>
 
           <FreeChatApprovalTray
@@ -2037,6 +2587,23 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
             members={members}
             onError={showToast}
           />
+
+          <div className="paper-independent-toggle flex items-center gap-2 px-4 pb-1 text-[11px] text-[var(--ink-tertiary)]">
+            <button
+              type="button"
+              aria-pressed={independentRound}
+              onClick={() => setIndependentRound((value) => !value)}
+              title={t("independent.hint")}
+              className={`rounded-full border px-2 py-0.5 transition ${
+                independentRound
+                  ? "border-[var(--primary)] bg-[color-mix(in_srgb,var(--primary)_12%,transparent)] text-[var(--ink)]"
+                  : "border-[var(--hairline)] hover:bg-[var(--surface-2)]"
+              }`}
+            >
+              {independentRound ? t("independent.on") : t("independent.off")}
+            </button>
+            {independentRound && <span>{t("independent.hint")}</span>}
+          </div>
 
           <ChatComposer
             key={activeSessionId}
@@ -2048,6 +2615,7 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
             mainAgentName={mainAgentHandle}
             apiAvailable={sessionsAsync.source === "api"}
             focusRequestKey={composerFocusRequestKey}
+            prefill={composerPrefill}
             t={t}
             onRetryMembers={handleRetryComposerMembers}
             onInputModeChange={setChatInputMode}

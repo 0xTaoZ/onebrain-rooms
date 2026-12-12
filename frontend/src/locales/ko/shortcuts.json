@@ -2,6 +2,7 @@
   "shortcuts.command.commandPalette.open": "명령 팔레트 열기",
   "shortcuts.command.shortcuts.help.open": "단축키 도움말",
   "shortcuts.command.sidebar.right.toggle": "오른쪽 사이드바 전환",
+  "shortcuts.command.chat.screen.clear": "화면 지우기",
   "shortcuts.command.shortcuts.settings.open": "키보드 단축키 설정 열기",
   "shortcuts.command.agent-runtime.sidebar.toggle": "에이전트 탐색 전환",
   "shortcuts.command.project.create": "프로젝트 만들기",

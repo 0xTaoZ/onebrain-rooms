@@ -23,6 +23,7 @@
   "agentActivity.group.activity.one": "执行了操作",
   "agentActivity.group.activity.many": "执行了 {count} 条操作",
   "agentActivity.group.failures": "{count} 条失败",
+  "agentActivity.thinking.summary": "思考过程",
   "agentActivity.loading": "正在加载思考过程...",
   "agentActivity.running": "正在执行",
   "agentActivity.runLabel": "第 {count} 次运行",
@@ -164,6 +165,11 @@
   "sidebar.deleteSessionConfirmDesc": "“{name}”将被永久删除，此操作无法撤销。",
   "sidebar.deleteSessionConfirmTitle": "删除会话？",
   "sidebar.deleteSessionFailed": "删除会话失败",
+  "sidebar.clearHistory": "清空记录",
+  "sidebar.clearHistoryConfirmTitle": "清空对话记录？",
+  "sidebar.clearHistoryConfirmDesc": "「{name}」的所有消息会被永久删除，运行记录、共享记录、附件和成员的上下文也会一起清除。对话本身、成员和设置会保留。此操作无法撤销。",
+  "sidebar.clearHistoryFailed": "清空记录失败",
+  "sidebar.clearingHistory": "清空中...",
   "sidebar.deletingSession": "删除中...",
   "sidebar.pinSession": "置顶",
   "sidebar.pinSessionFailed": "更新置顶状态失败",
@@ -438,5 +444,8 @@
   "worktree.merge.useSessionMissing": "会话侧不存在此文件",
   "createSession.isolateWorktree": "隔离工作区",
   "createSession.worktreeCheckingGit": "正在检查 Git 工作区",
-  "createSession.worktreeRequiresGit": "需要 Git 工作区"
+  "createSession.worktreeRequiresGit": "需要 Git 工作区",
+  "sidebar.inbox.filter.all": "全部",
+  "sidebar.inbox.filter.actionable": "等我处理（{count}）",
+  "sidebar.inbox.emptyActionable": "目前没有等你处理的事项"
 }

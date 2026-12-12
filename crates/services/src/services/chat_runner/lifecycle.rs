@@ -187,8 +187,7 @@ struct ResolvedMessageDelivery {
     member: ResolvedSessionMember,
     ordinal: i64,
     route_kind: db::models::chat_message_target::ChatMessageTargetRouteKind,
-    resolution_status:
-        db::models::chat_message_target::ChatMessageTargetResolutionStatus,
+    resolution_status: db::models::chat_message_target::ChatMessageTargetResolutionStatus,
 }
 
 #[derive(Debug, Clone)]
@@ -1057,7 +1056,11 @@ impl ChatRunner {
         if !mentions.is_empty() {
             return Ok(None);
         }
-        if meta.get("chat_input_mode").and_then(serde_json::Value::as_str) != Some("workflow") {
+        if meta
+            .get("chat_input_mode")
+            .and_then(serde_json::Value::as_str)
+            != Some("workflow")
+        {
             // Chat mode: someone still answers, picked without a model call.
             return self.auto_route_chat_member(session, content, None).await;
         }
@@ -1108,7 +1111,8 @@ impl ChatRunner {
                     ordinal: 0,
                     route_kind:
                         db::models::chat_message_target::ChatMessageTargetRouteKind::DefaultLead,
-                    resolution_status: db::models::chat_message_target::ChatMessageTargetResolutionStatus::Resolved,
+                    resolution_status:
+                        db::models::chat_message_target::ChatMessageTargetResolutionStatus::Resolved,
                 }],
                 Vec::new(),
             ));
@@ -1578,7 +1582,10 @@ impl ChatRunner {
 
     /// Replace `@所有人` / `@all` from the user with every live member's name.
     async fn expand_everyone(&self, session_id: Uuid, mentions: &[String]) -> Vec<String> {
-        if !mentions.iter().any(|mention| routing::is_everyone_handle(mention)) {
+        if !mentions
+            .iter()
+            .any(|mention| routing::is_everyone_handle(mention))
+        {
             return mentions.to_vec();
         }
         let mut expanded: Vec<String> = mentions
@@ -1586,12 +1593,16 @@ impl ChatRunner {
             .filter(|mention| !routing::is_everyone_handle(mention))
             .cloned()
             .collect();
-        if let Ok(members) = ChatSessionAgent::find_all_for_session(&self.db.pool, session_id).await {
+        if let Ok(members) = ChatSessionAgent::find_all_for_session(&self.db.pool, session_id).await
+        {
             for member in members
                 .into_iter()
                 .filter(|member| member.state != ChatSessionAgentState::Dead)
             {
-                if !expanded.iter().any(|name| name.eq_ignore_ascii_case(&member.member_name)) {
+                if !expanded
+                    .iter()
+                    .any(|name| name.eq_ignore_ascii_case(&member.member_name))
+                {
                     expanded.push(member.member_name);
                 }
             }
@@ -1623,7 +1634,11 @@ impl ChatRunner {
 
         if !is_workflow_mode {
             return self
-                .auto_route_chat_member(session, &message.content, Some((message.id, message.created_at)))
+                .auto_route_chat_member(
+                    session,
+                    &message.content,
+                    Some((message.id, message.created_at)),
+                )
                 .await;
         }
 
@@ -2635,8 +2650,12 @@ impl ChatRunner {
             let live_spool_path =
                 Self::workspace_live_spool_path(PathBuf::from(&workspace_path).as_path(), run_id);
 
+            let blind_review = self
+                .load_blind_review_scope(source_message, session_agent_id)
+                .await
+                .map_err(ChatRunnerError::from)?;
             let context_snapshot = self
-                .build_context_snapshot(session_id, &workspace_path)
+                .build_context_snapshot(session_id, &workspace_path, blind_review.as_ref())
                 .await?;
             startup_timing.mark(
                 startup_timing::StartupMilestoneName::ContextSnapshotBuilt,
@@ -2764,20 +2783,29 @@ impl ChatRunner {
                     "failed to stage member context cursor"
                 );
             }
-            // Changes made to the team brain outside a run belong to the user, not the next agent.
-            if let Err(err) = tokio::task::spawn_blocking(|| {
-                crate::services::brain::commit(
+            // Track this run's writes to the team brain. Changes made outside
+            // OneBrain are committed as the user's first; files another run is
+            // still writing are left for that run. Dropped on an early return.
+            let brain_author = format!("@{}", agent.name.trim_start_matches('@'));
+            let brain_run = match tokio::task::spawn_blocking(move || {
+                crate::services::brain::begin_run(
                     &crate::services::brain::brain_dir(),
-                    Some("you"),
-                    "Changes made outside OneBrain",
+                    &brain_author,
                 )
             })
             .await
-            .map_err(|err| err.to_string())
-            .and_then(|result| result.map_err(|err| err.to_string()))
             {
-                tracing::warn!(run_id = %run_id, error = %err, "failed to commit outside brain changes");
-            }
+                Ok((brain_run, outside)) => {
+                    if let Err(err) = outside {
+                        tracing::warn!(run_id = %run_id, error = %err, "failed to commit outside brain changes");
+                    }
+                    Some(brain_run)
+                }
+                Err(err) => {
+                    tracing::warn!(run_id = %run_id, error = %err, "team brain tracking task failed");
+                    None
+                }
+            };
             // Snapshot the working tree first, so the user can undo this run's changes.
             {
                 let repo = PathBuf::from(&workspace_path);
@@ -3145,6 +3173,7 @@ impl ChatRunner {
                 effective_execution.runner_type == BaseCodingAgent::Codex,
                 acp_full_access,
                 run_failover_ctx,
+                brain_run,
             );
 
             self.spawn_exit_watcher(

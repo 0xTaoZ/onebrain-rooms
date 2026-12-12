@@ -4,6 +4,7 @@ import App from '@/App';
 import './index.css';
 import './styles/ui-theme.css';
 import './styles/ui-chat.css';
+import './styles/ui-paper-dark.css';
 
 const isMacOsTauri =
   '__TAURI__' in window && /Mac/.test(window.navigator.platform);

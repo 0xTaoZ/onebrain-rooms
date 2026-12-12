@@ -23,6 +23,7 @@
   "agentActivity.group.activity.one": "Performed an action",
   "agentActivity.group.activity.many": "Performed {count} actions",
   "agentActivity.group.failures": "{count} failed",
+  "agentActivity.thinking.summary": "Thinking process",
   "agentActivity.loading": "Loading thinking details...",
   "agentActivity.running": "Agent is working on the task",
   "agentActivity.runLabel": "Run {count}",
@@ -164,6 +165,11 @@
   "sidebar.deleteSessionConfirmDesc": "\"{name}\" will be permanently deleted. This action cannot be undone.",
   "sidebar.deleteSessionConfirmTitle": "Delete session?",
   "sidebar.deleteSessionFailed": "Failed to delete session",
+  "sidebar.clearHistory": "Clear history",
+  "sidebar.clearHistoryConfirmTitle": "Clear the history?",
+  "sidebar.clearHistoryConfirmDesc": "Every message in “{name}” is permanently deleted, along with run logs, shared records, attachments and the members' context. The chat, its members and settings stay. This cannot be undone.",
+  "sidebar.clearHistoryFailed": "Failed to clear the history",
+  "sidebar.clearingHistory": "Clearing...",
   "sidebar.deletingSession": "Deleting...",
   "sidebar.pinSession": "Pin to top",
   "sidebar.pinSessionFailed": "Failed to update pin",
@@ -438,5 +444,8 @@
   "worktree.merge.useSessionMissing": "File does not exist in session",
   "createSession.isolateWorktree": "Isolate worktree",
   "createSession.worktreeCheckingGit": "Checking Git workspace",
-  "createSession.worktreeRequiresGit": "Requires a Git workspace"
+  "createSession.worktreeRequiresGit": "Requires a Git workspace",
+  "sidebar.inbox.filter.all": "All",
+  "sidebar.inbox.filter.actionable": "Needs me ({count})",
+  "sidebar.inbox.emptyActionable": "Nothing is waiting for you"
 }

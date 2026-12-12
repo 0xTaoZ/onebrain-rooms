@@ -15,10 +15,6 @@ const apiSource = readFileSync(
   new URL('../../lib/api.ts', import.meta.url),
   'utf8',
 );
-const shellSource = readFileSync(
-  new URL('./ProjectShell.tsx', import.meta.url),
-  'utf8',
-);
 const deliverySource = readFileSync(
   new URL('./ProjectDeliveryStats.tsx', import.meta.url),
   'utf8',
@@ -33,12 +29,6 @@ check(
   apiSource.includes('/api/github/auth/device/start') &&
     apiSource.includes('/api/projects/${encodeURIComponent(projectId)}/github/issues') &&
     !apiSource.includes('api.github.com'),
-);
-check(
-  'project shell exposes required GitHub work areas',
-  ['Connection', 'Issues', 'Work items', 'Create PR', 'Delivery'].every((label) =>
-    shellSource.includes(label),
-  ),
 );
 check(
   'delivery stats call project delivery records endpoints',

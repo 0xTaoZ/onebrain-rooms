@@ -13,6 +13,7 @@ const locales = testLocales;
 const sourceFiles = [
   "./pages/IssuePage.tsx",
   "./pages/IssueDetailPage.tsx",
+  "./pages/issueLabels.ts",
   "./components/IssueCreateDialog.tsx",
   "./components/IssueImportDialog.tsx",
   "./components/IssueWorktreeSessionDialog.tsx",

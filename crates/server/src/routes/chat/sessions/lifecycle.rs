@@ -75,14 +75,36 @@ pub async fn delete_session(
         .await
         .map_err(super::worktree::session_worktree_api_error)?;
 
-    let rows_affected = ChatSession::delete(&deployment.db().pool, session.id).await?;
+    use services::services::chat_history_clear;
+    let pool = &deployment.db().pool;
+    let workspaces = chat_history_clear::session_workspaces(pool, &session).await?;
+    let run_ids = chat_history_clear::session_run_ids(pool, session.id).await?;
+
+    let rows_affected = ChatSession::delete(pool, session.id).await?;
     if rows_affected == 0 {
         return Err(ApiError::Database(sqlx::Error::RowNotFound));
     }
+    // The conversation also lives in snapshots, run logs and attachments.
+    chat_history_clear::remove_session_files(session.id, &workspaces, &run_ids).await;
 
     Ok(ResponseJson(ApiResponse::success(())))
 }
 
+/// Remove every message and what was derived from them, keeping the chat,
+/// its members and settings. Members start their next run afresh.
+pub async fn clear_session_history(
+    Extension(session): Extension<ChatSession>,
+    State(deployment): State<DeploymentImpl>,
+) -> Result<ResponseJson<ApiResponse<()>>, ApiError> {
+    use services::services::chat_history_clear::{self, ClearHistoryError};
+    match chat_history_clear::clear_session_history(&deployment.db().pool, &session).await {
+        Ok(()) => Ok(ResponseJson(ApiResponse::success(()))),
+        Err(ClearHistoryError::Busy) => Err(ApiError::Conflict(
+            "A member is still running; clear the history after it finishes.".to_string(),
+        )),
+        Err(ClearHistoryError::Database(err)) => Err(ApiError::Database(err)),
+    }
+}
 
 pub async fn archive_session(
     Extension(session): Extension<ChatSession>,
@@ -121,7 +143,6 @@ pub async fn archive_session(
     )
     .await?;
 
-
     Ok(ResponseJson(ApiResponse::success(updated)))
 }
 
@@ -150,7 +171,6 @@ pub async fn restore_session(
         },
     )
     .await?;
-
 
     Ok(ResponseJson(ApiResponse::success(updated)))
 }

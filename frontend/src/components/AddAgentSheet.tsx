@@ -37,7 +37,7 @@ type Runtime = { runner: string; ready: boolean };
  */
 export function AddAgentSheet({ onClose, onCreateGroup }: { onClose: () => void; onCreateGroup: () => void }) {
   const { activeSessionId, members, refreshMembers, showToast, locale } = useWorkspace();
-  const zh = locale === 'zh';
+  const zh = (locale === 'zh' || locale === 'zh-TW');
   const [runtimes, setRuntimes] = useState<Runtime[] | null>(null);
   const [editingMemberId, setEditingMemberId] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -76,27 +76,27 @@ export function AddAgentSheet({ onClose, onCreateGroup }: { onClose: () => void;
   if (editingMemberId) return <AgentProfileSheet memberId={editingMemberId} onClose={() => setEditingMemberId(null)} />;
 
   return (
-    <div className="ui-sheet-backdrop" role="dialog" aria-modal="true" aria-label={zh ? '加入成员' : 'Add agents'} onClick={onClose}>
+    <div className="ui-sheet-backdrop" role="dialog" aria-modal="true" aria-label={zh ? (locale === 'zh-TW' ? '加入成員' : '加入成员') : 'Add agents'} onClick={onClose}>
       <div className="ui-sheet" onClick={event => event.stopPropagation()}>
         <div className="ui-sheet-head">
-          <strong>{zh ? '加入成员' : 'Add agents'}</strong>
-          <button type="button" className="ui-sheet-close" onClick={onClose} aria-label={zh ? '关闭' : 'Close'}><X size={18} /></button>
+          <strong>{zh ? (locale === 'zh-TW' ? '加入成員' : '加入成员') : 'Add agents'}</strong>
+          <button type="button" className="ui-sheet-close" onClick={onClose} aria-label={zh ? (locale === 'zh-TW' ? '關閉' : '关闭') : 'Close'}><X size={18} /></button>
         </div>
         <p className="ui-sheet-hint">
           {zh
-            ? '这些是你电脑上已经装好的编程 Agent。点「加入」，它就进群了，之后在聊天里用 @ 叫它。'
+            ? (locale === 'zh-TW' ? '這些是你電腦上已經裝好的程式設計 Agent。點「加入」，它就進群了，之後在聊天裡用 @ 叫它。' : '这些是你电脑上已经装好的编程 Agent。点「加入」，它就进群了，之后在聊天里用 @ 叫它。')
             : 'These coding agents are installed on this Mac. Click Add and it joins the group; then mention it with @ in the chat.'}
         </p>
         {!activeSessionId ? (
           <button type="button" className="ui-sheet-primary" onClick={() => { onClose(); onCreateGroup(); }}>
-            {zh ? '先新建一个群' : 'Create a group first'}
+            {zh ? (locale === 'zh-TW' ? '先新建一個群' : '先新建一个群') : 'Create a group first'}
           </button>
         ) : runtimes === null ? (
-          <p className="ui-sheet-hint">{zh ? '正在查找……' : 'Looking for installed agents…'}</p>
+          <p className="ui-sheet-hint">{zh ? (locale === 'zh-TW' ? '正在查詢……' : '正在查找……') : 'Looking for installed agents…'}</p>
         ) : runtimes.length === 0 ? (
           <p className="ui-sheet-hint">
             {zh
-              ? '没有找到已安装的编程 Agent。先在终端安装并登录 Claude Code、Codex 或 Gemini CLI，再打开这里。'
+              ? (locale === 'zh-TW' ? '沒有找到已安裝的程式設計 Agent。先在終端機安裝並登入 Claude Code、Codex 或 Gemini CLI，再開啟這裡。' : '没有找到已安装的编程 Agent。先在终端安装并登录 Claude Code、Codex 或 Gemini CLI，再打开这里。')
               : 'No coding agents found. Install and sign in to Claude Code, Codex or Gemini CLI in Terminal, then open this again.'}
           </p>
         ) : (
@@ -108,10 +108,10 @@ export function AddAgentSheet({ onClose, onCreateGroup }: { onClose: () => void;
                   <span className="paper-person-avatar"><AgentCharacterAvatar identity={runner}>{runtimeDisplayName(runner)[0]}</AgentCharacterAvatar></span>
                   <span className="ui-sheet-name">
                     <strong>{runtimeDisplayName(runner)}</strong>
-                    <small>{ready ? `@${handleFor(runner)}` : (zh ? '已安装，但还不能运行' : 'Installed but not runnable yet')}</small>
+                    <small>{ready ? `@${handleFor(runner)}` : (zh ? (locale === 'zh-TW' ? '已安裝，但還不能執行' : '已安装，但还不能运行') : 'Installed but not runnable yet')}</small>
                   </span>
                   {member ? (
-                    <button type="button" className="ui-sheet-done" onClick={() => setEditingMemberId(member.id)}>{zh ? '设置' : 'Configure'}</button>
+                    <button type="button" className="ui-sheet-done" onClick={() => setEditingMemberId(member.id)}>{zh ? (locale === 'zh-TW' ? '設定' : '设置') : 'Configure'}</button>
                   ) : (
                     <button type="button" className="ui-sheet-add" disabled={!ready || busy !== null} onClick={() => void add(runner)}>
                       {busy === runner ? '…' : (zh ? '加入' : 'Add')}

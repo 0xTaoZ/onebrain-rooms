@@ -188,6 +188,23 @@ export const inboxNotificationLabel = (
   );
 };
 
+// Everything except a plain "member replied" note needs the user: an
+// approval, a question from a workflow, a failed run or a worktree conflict.
+export const isActionableInboxItem = (item: InboxItem): boolean =>
+  item.kind !== "chat_message";
+
+type InboxFilter = "all" | "actionable";
+const INBOX_FILTER_KEY = "onebrain-inbox-filter";
+const readInboxFilter = (): InboxFilter => {
+  try {
+    return localStorage.getItem(INBOX_FILTER_KEY) === "actionable"
+      ? "actionable"
+      : "all";
+  } catch {
+    return "all";
+  }
+};
+
 const approvalOptionOrder = (kind: string): number => {
   if (kind === "allow_once") return 0;
   if (kind === "allow_always") return 1;
@@ -308,6 +325,15 @@ export function InboxNotificationsPopover({
   const [open, setOpen] = useState(false);
   const [position, setPosition] = useState({ left: 0, top: 0 });
   const [actionItemId, setActionItemId] = useState<string | null>(null);
+  const [filter, setFilterState] = useState<InboxFilter>(readInboxFilter);
+  const setFilter = useCallback((next: InboxFilter) => {
+    setFilterState(next);
+    try {
+      localStorage.setItem(INBOX_FILTER_KEY, next);
+    } catch {
+      // Private mode: the choice just lasts for this window.
+    }
+  }, []);
   const [locallyResolvedApprovalItemIds, setLocallyResolvedApprovalItemIds] =
     useState<ReadonlySet<string>>(() => new Set());
   const portalScale =
@@ -323,7 +349,7 @@ export function InboxNotificationsPopover({
     [sessions],
   );
   const unreadCount = inboxCountNumber(summary?.unread_count);
-  const sortedItems = useMemo(
+  const unreadItems = useMemo(
     () =>
       [...items]
         .filter(
@@ -337,6 +363,17 @@ export function InboxNotificationsPopover({
             inboxItemTimeMs(right.created_at) - inboxItemTimeMs(left.created_at),
         ),
     [items, locallyResolvedApprovalItemIds],
+  );
+  const actionableCount = useMemo(
+    () => unreadItems.filter(isActionableInboxItem).length,
+    [unreadItems],
+  );
+  const sortedItems = useMemo(
+    () =>
+      filter === "actionable"
+        ? unreadItems.filter(isActionableInboxItem)
+        : unreadItems,
+    [filter, unreadItems],
   );
 
   useEffect(() => {
@@ -499,6 +536,29 @@ export function InboxNotificationsPopover({
                 <div className="truncate text-[13px] font-medium text-[var(--ink-subtle)]">
                   {translate("sidebar.inbox.title", "Notifications")}
                 </div>
+                <div className="mt-1 flex items-center gap-1">
+                  {(["all", "actionable"] as const).map((value) => (
+                    <button
+                      key={value}
+                      type="button"
+                      aria-pressed={filter === value}
+                      onClick={() => setFilter(value)}
+                      className={`rounded px-1.5 py-0.5 text-[10px] font-medium transition ${
+                        filter === value
+                          ? "bg-white/[0.1] text-[var(--ink)]"
+                          : "text-[var(--ink-tertiary)] hover:bg-white/[0.06] hover:text-[var(--ink-subtle)]"
+                      }`}
+                    >
+                      {value === "all"
+                        ? translate("sidebar.inbox.filter.all", "All")
+                        : translate(
+                            "sidebar.inbox.filter.actionable",
+                            "Needs me ({count})",
+                            { count: actionableCount },
+                          )}
+                    </button>
+                  ))}
+                </div>
                 {error && (
                   <div className="mt-0.5 truncate text-[10px] text-amber-400">
                     {translate("sidebar.inbox.refreshFailed", "Refresh failed")}
@@ -535,10 +595,15 @@ export function InboxNotificationsPopover({
                 </div>
               ) : sortedItems.length === 0 ? (
                 <div className="px-3 py-8 text-center text-[12px] text-[var(--ink-tertiary)]">
-                  {translate(
-                    "sidebar.inbox.empty",
-                    "No unread notifications",
-                  )}
+                  {filter === "actionable"
+                    ? translate(
+                        "sidebar.inbox.emptyActionable",
+                        "Nothing is waiting for you",
+                      )
+                    : translate(
+                        "sidebar.inbox.empty",
+                        "No unread notifications",
+                      )}
                 </div>
               ) : (
                 <div className="space-y-1.5">

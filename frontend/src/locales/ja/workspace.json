@@ -23,6 +23,7 @@
   "agentActivity.group.activity.one": "操作を実行",
   "agentActivity.group.activity.many": "{count} 件の操作を実行",
   "agentActivity.group.failures": "{count} 件失敗",
+  "agentActivity.thinking.summary": "思考プロセス",
   "agentActivity.loading": "思考プロセスを読み込み中...",
   "agentActivity.running": "エージェントがタスクを実行中です",
   "agentActivity.runLabel": "{count} 回目の実行",
@@ -162,6 +163,11 @@
   "sidebar.deleteSessionConfirmDesc": "「{name}」は完全に削除されます。この操作は元に戻せません。",
   "sidebar.deleteSessionConfirmTitle": "セッションを削除しますか？",
   "sidebar.deleteSessionFailed": "セッションの削除に失敗しました",
+  "sidebar.clearHistory": "履歴を消去",
+  "sidebar.clearHistoryConfirmTitle": "履歴を消去しますか？",
+  "sidebar.clearHistoryConfirmDesc": "「{name}」のすべてのメッセージが完全に削除され、実行ログ、共有記録、添付ファイル、メンバーのコンテキストも消去されます。会話、メンバー、設定は残ります。この操作は元に戻せません。",
+  "sidebar.clearHistoryFailed": "履歴を消去できませんでした",
+  "sidebar.clearingHistory": "消去中...",
   "sidebar.deletingSession": "削除中...",
   "sidebar.pinSession": "上部に固定",
   "sidebar.pinSessionFailed": "固定状態の更新に失敗しました",
@@ -438,5 +444,8 @@
   "sidebar.newFolderName": "New Folder",
   "sidebar.renameFolder": "Rename folder",
   "sidebar.renameFolderFailed": "Folder rename failed",
-  "sidebar.saveFolderName": "Save folder name"
+  "sidebar.saveFolderName": "Save folder name",
+  "sidebar.inbox.filter.all": "すべて",
+  "sidebar.inbox.filter.actionable": "対応待ち（{count}）",
+  "sidebar.inbox.emptyActionable": "対応待ちの項目はありません"
 }

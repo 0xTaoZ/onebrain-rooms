@@ -18,7 +18,7 @@ export function NewGroupSheet({ onClose, onCreated, preferredRunners }: {
   preferredRunners?: string[];
 }) {
   const { locale, showToast } = useWorkspace();
-  const zh = locale === 'zh';
+  const zh = (locale === 'zh' || locale === 'zh-TW');
   const [kind, setKind] = useState<Kind>('chat');
   const [runtimes, setRuntimes] = useState<Runtime[] | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
@@ -66,7 +66,7 @@ export function NewGroupSheet({ onClose, onCreated, preferredRunners }: {
 
   const title = (() => {
     const names = selected.map(runtimeDisplayName);
-    if (kind === 'direct') return names[0] ?? (zh ? '单聊' : 'Direct chat');
+    if (kind === 'direct') return names[0] ?? (zh ? (locale === 'zh-TW' ? '單聊' : '单聊') : 'Direct chat');
     if (kind === 'project' && folder) return folder.split('/').filter(Boolean).pop() ?? folder;
     return names.slice(0, 3).join(zh ? '、' : ', ') + (names.length > 3 ? (zh ? ' 等' : ' and more') : '');
   })();
@@ -103,9 +103,9 @@ export function NewGroupSheet({ onClose, onCreated, preferredRunners }: {
   };
 
   const kinds: Array<{ id: Kind; label: string; hint: string; Icon: typeof MessageCircle }> = [
-    { id: 'direct', label: zh ? '单聊' : 'Direct', hint: zh ? '和一个 Agent 一对一' : 'One agent', Icon: MessageCircle },
-    { id: 'chat', label: zh ? '聊天群' : 'Chat group', hint: zh ? '讨论、调研、写作' : 'Discuss and research', Icon: MessagesSquare },
-    { id: 'project', label: zh ? '项目群' : 'Project group', hint: zh ? '在一个文件夹里写代码' : 'Code in a folder', Icon: Folder },
+    { id: 'direct', label: zh ? (locale === 'zh-TW' ? '單聊' : '单聊') : 'Direct', hint: zh ? (locale === 'zh-TW' ? '和一個 Agent 一對一' : '和一个 Agent 一对一') : 'One agent', Icon: MessageCircle },
+    { id: 'chat', label: zh ? '聊天群' : 'Chat group', hint: zh ? (locale === 'zh-TW' ? '討論、研究、寫作' : '讨论、调研、写作') : 'Discuss and research', Icon: MessagesSquare },
+    { id: 'project', label: zh ? (locale === 'zh-TW' ? '專案群' : '项目群') : 'Project group', hint: zh ? (locale === 'zh-TW' ? '在一個資料夾裡寫程式碼' : '在一个文件夹里写代码') : 'Code in a folder', Icon: Folder },
   ];
 
   return (
@@ -113,7 +113,7 @@ export function NewGroupSheet({ onClose, onCreated, preferredRunners }: {
       <div className="ui-sheet" onClick={event => event.stopPropagation()}>
         <div className="ui-sheet-head">
           <strong>{zh ? '新建' : 'New chat'}</strong>
-          <button type="button" className="ui-sheet-close" disabled={busy} onClick={onClose} aria-label={zh ? '关闭' : 'Close'}><X size={18} /></button>
+          <button type="button" className="ui-sheet-close" disabled={busy} onClick={onClose} aria-label={zh ? (locale === 'zh-TW' ? '關閉' : '关闭') : 'Close'}><X size={18} /></button>
         </div>
 
         <div className="ui-kind-row" role="radiogroup">
@@ -124,12 +124,12 @@ export function NewGroupSheet({ onClose, onCreated, preferredRunners }: {
           ))}
         </div>
 
-        <p className="ui-sheet-label">{kind === 'direct' ? (zh ? '选一个成员' : 'Choose one agent') : (zh ? '选成员' : 'Choose agents')}</p>
+        <p className="ui-sheet-label">{kind === 'direct' ? (zh ? (locale === 'zh-TW' ? '選一個成員' : '选一个成员') : 'Choose one agent') : (zh ? (locale === 'zh-TW' ? '選成員' : '选成员') : 'Choose agents')}</p>
         {runtimes === null ? (
-          <p className="ui-sheet-hint">{zh ? '正在查找已安装的 Agent……' : 'Looking for installed agents…'}</p>
+          <p className="ui-sheet-hint">{zh ? (locale === 'zh-TW' ? '正在查詢已安裝的 Agent……' : '正在查找已安装的 Agent……') : 'Looking for installed agents…'}</p>
         ) : runtimes.length === 0 ? (
           <p className="ui-sheet-hint">
-            {zh ? '没有找到编程 Agent。先在终端安装并登录 Claude Code、Codex 或 Gemini CLI。' : 'No coding agents found. Install and sign in to Claude Code, Codex or Gemini CLI first.'}
+            {zh ? (locale === 'zh-TW' ? '沒有找到程式設計 Agent。先在終端機安裝並登入 Claude Code、Codex 或 Gemini CLI。' : '没有找到编程 Agent。先在终端安装并登录 Claude Code、Codex 或 Gemini CLI。') : 'No coding agents found. Install and sign in to Claude Code, Codex or Gemini CLI first.'}
           </p>
         ) : (
           <div className="ui-pick-grid">
@@ -137,7 +137,7 @@ export function NewGroupSheet({ onClose, onCreated, preferredRunners }: {
               <button key={runner} type="button" className="ui-pick" aria-pressed={selected.includes(runner)} disabled={!runnable || busy || !!draftSessionId.current} onClick={() => toggle(runner)}>
                 <span className="paper-person-avatar"><AgentCharacterAvatar identity={runner}>{runtimeDisplayName(runner)[0]}</AgentCharacterAvatar></span>
                 <span>{runtimeDisplayName(runner)}</span>
-                {!runnable && <small>{zh ? '需要登录' : 'Sign in first'}</small>}
+                {!runnable && <small>{zh ? (locale === 'zh-TW' ? '需要登入' : '需要登录') : 'Sign in first'}</small>}
               </button>
             ))}
           </div>
@@ -145,15 +145,15 @@ export function NewGroupSheet({ onClose, onCreated, preferredRunners }: {
 
         {kind === 'project' && (
           <>
-            <p className="ui-sheet-label">{zh ? '项目文件夹' : 'Project folder'}</p>
+            <p className="ui-sheet-label">{zh ? (locale === 'zh-TW' ? '專案資料夾' : '项目文件夹') : 'Project folder'}</p>
             <button type="button" className="ui-folder" disabled={busy || !!draftSessionId.current} onClick={() => void pickFolder()}>
-              <Folder size={16} />{folder ?? (zh ? '选择文件夹…' : 'Choose a folder…')}
+              <Folder size={16} />{folder ?? (zh ? (locale === 'zh-TW' ? '選擇資料夾…' : '选择文件夹…') : 'Choose a folder…')}
             </button>
           </>
         )}
 
         <button type="button" className="ui-sheet-primary" disabled={!canCreate} onClick={() => void create()}>
-          {busy ? '…' : kind === 'direct' ? (zh ? '开始聊天' : 'Start chat') : (zh ? '建群' : 'Create group')}
+          {busy ? '…' : kind === 'direct' ? (zh ? (locale === 'zh-TW' ? '開始聊天' : '开始聊天') : 'Start chat') : (zh ? '建群' : 'Create group')}
         </button>
       </div>
     </div>

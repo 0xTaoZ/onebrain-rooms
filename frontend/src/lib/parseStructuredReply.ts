@@ -39,6 +39,19 @@ interface ReplyItem {
   content: string | string[];
 }
 
+// Same aliases the backend accepts: an item without `content` may name its
+// body `text`, `message` or `body`, or an artifact's paths `files`.
+const CONTENT_ALIASES = ['text', 'message', 'body', 'files', 'paths'];
+const withContentAlias = (value: unknown): unknown => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+  const obj = value as Record<string, unknown>;
+  if ('content' in obj) return value;
+  const alias = CONTENT_ALIASES.find((key) => key in obj);
+  if (!alias) return value;
+  const { [alias]: content, ...rest } = obj;
+  return { ...rest, content };
+};
+
 const isReplyItem = (value: unknown): value is ReplyItem => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     return false;
@@ -77,12 +90,13 @@ export const parseStructuredAgentReply = (text: string): StructuredReply => {
   if (!Array.isArray(parsed) || parsed.length === 0) {
     return { kind: 'plain' };
   }
+  const candidates = parsed.map(withContentAlias);
 
-  if (!parsed.every(isReplyItem)) {
+  if (!candidates.every(isReplyItem)) {
     return { kind: 'plain' };
   }
 
-  const items = parsed as ReplyItem[];
+  const items = candidates as ReplyItem[];
   const sends: string[] = [];
   const artifacts: ArtifactItem[] = [];
   let conclusion: string | null = null;

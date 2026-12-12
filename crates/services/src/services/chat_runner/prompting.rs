@@ -536,6 +536,7 @@ impl ChatRunner {
         &self,
         session_id: Uuid,
         workspace_path: &str,
+        blind: Option<&super::blind_review::BlindReviewScope>,
     ) -> Result<ContextSnapshot, ChatRunnerError> {
         // Create context directory first (needed for cutoff files)
         let context_dir = PathBuf::from(workspace_path)
@@ -558,7 +559,18 @@ impl ChatRunner {
         // Main path reuses cached history and never waits for summarization.
         let full_context =
             crate::services::chat::build_full_context(&self.db.pool, session_id).await?;
-        let jsonl = full_context.jsonl;
+        let mut jsonl = full_context.jsonl;
+        if let Some(blind) = blind {
+            // Read the messages after the history, so every line in it is
+            // among them and can be judged.
+            let hidden = ChatMessage::find_by_session_id(&self.db.pool, session_id, None)
+                .await?
+                .into_iter()
+                .filter(|message| blind.hides_message(message))
+                .map(|message| message.id)
+                .collect();
+            jsonl = super::blind_review::BlindReviewScope::filter_history_jsonl(&jsonl, &hidden);
+        }
         // Each run reads its own snapshot; background jobs and later runs cannot
         // replace the file after its path has been injected into this run's prompt.
         let snapshot_dir = context_dir
@@ -568,6 +580,13 @@ impl ChatRunner {
         let context_path = snapshot_dir.join("messages.jsonl");
         fs::write(&context_path, jsonl.as_bytes()).await?;
         Self::sync_protocol_context_files(session_id, &snapshot_dir).await?;
+        if let Some(blind) = blind {
+            for name in [SHARED_BLACKBOARD_FILE_NAME, WORK_RECORDS_FILE_NAME] {
+                let path = snapshot_dir.join(name);
+                let contents = fs::read_to_string(&path).await.unwrap_or_default();
+                fs::write(&path, blind.filter_records_jsonl(&contents)).await?;
+            }
+        }
         tracing::info!(
             session_id = %session_id,
             workspace_path = %workspace_path,
@@ -1010,7 +1029,9 @@ impl ChatRunner {
             markdown.push_str(&agent.name);
             markdown.push('\n');
             // Where the team brain lives: sent once per conversation, so it stays cached.
-            markdown.push_str(&crate::services::brain::prompt_note(&crate::services::brain::brain_dir()));
+            markdown.push_str(&crate::services::brain::prompt_note(
+                &crate::services::brain::brain_dir(),
+            ));
             let normalized_system_prompt =
                 Self::strip_embedded_team_protocol_from_system_prompt(&agent.system_prompt);
             if !normalized_system_prompt.is_empty() {
@@ -1136,6 +1157,13 @@ impl ChatRunner {
             markdown.push('\n');
         }
         markdown.push_str("```\n");
+        if continuation.independent {
+            markdown.push_str(
+                "- mode: independent. The user wants each member's own answer: the other \
+                 members' replies to this message are hidden from you. Answer on your own \
+                 and do not ask other members for theirs.\n",
+            );
+        }
         if let Some((intent, meaning)) = Self::routed_message_intent_context(message, &agent.name) {
             markdown.push_str("- intent: ");
             markdown.push_str(&intent);
@@ -1286,7 +1314,7 @@ impl ChatRunner {
             UiLanguage::ZhHant => ResolvedPromptLanguage {
                 setting: "traditional_chinese",
                 code: "zh-Hant",
-                instruction: "You MUST respond in Traditional Chinese.",
+                instruction: "You MUST respond in Traditional Chinese as used in Taiwan (zh-TW), using Taiwanese terminology.",
             },
             UiLanguage::Ja => ResolvedPromptLanguage {
                 setting: "japanese",
@@ -1482,12 +1510,15 @@ impl ChatRunner {
     pub(crate) fn parse_agent_protocol_messages_from_json(
         json_str: &str,
     ) -> Result<Vec<AgentProtocolMessage>, AgentProtocolError> {
-        let raw: serde_json::Value =
+        let mut raw: serde_json::Value =
             serde_json::from_str(json_str).map_err(Self::invalid_json_error)?;
-        let messages = match &raw {
-            serde_json::Value::Array(_) => {
-                serde_json::from_str::<Vec<AgentProtocolMessage>>(json_str)
-                    .map_err(Self::invalid_json_error)?
+        let messages = match &mut raw {
+            serde_json::Value::Array(items) => {
+                Self::rename_protocol_content_aliases(items);
+                serde_json::from_value::<Vec<AgentProtocolMessage>>(serde_json::Value::Array(
+                    std::mem::take(items),
+                ))
+                .map_err(Self::invalid_json_error)?
             }
             _ => {
                 return Err(AgentProtocolError {
@@ -1504,8 +1535,29 @@ impl ChatRunner {
         Self::validate_agent_protocol_messages(messages)
     }
 
+    /// Agents sometimes name the body `text`, `message` or `body`, or an
+    /// artifact's paths `files`. When an item has no `content`, take the
+    /// first of those as its content instead of dropping the whole reply.
+    fn rename_protocol_content_aliases(items: &mut [serde_json::Value]) {
+        const ALIASES: &[&str] = &["text", "message", "body", "files", "paths"];
+        for item in items {
+            let Some(object) = item.as_object_mut() else {
+                continue;
+            };
+            if object.contains_key("content") {
+                continue;
+            }
+            if let Some(value) = ALIASES.iter().find_map(|key| object.remove(*key)) {
+                object.insert("content".to_string(), value);
+            }
+        }
+    }
+
     pub(super) fn extract_relaxed_json_from_content(content: &str) -> Option<String> {
         let trimmed = content.trim();
+        if let Some(whole) = Self::whole_protocol_array(trimmed) {
+            return Some(whole.to_string());
+        }
         if matches!(trimmed.chars().next(), Some('[' | '{'))
             && let Some(candidate) = Self::extract_balanced_json_like_prefix(trimmed)
         {
@@ -1707,6 +1759,10 @@ impl ChatRunner {
         let mut index = 0usize;
         let mut in_string: Option<StringRole> = None;
         let mut escaped = false;
+        // Keys seen in each open scope (empty for arrays), and where the key
+        // being read starts in `repaired`.
+        let mut scope_keys: Vec<Vec<String>> = Vec::new();
+        let mut key_start = 0usize;
 
         while index < content.len() {
             let Some(ch) = content[index..].chars().next() else {
@@ -1731,13 +1787,24 @@ impl ChatRunner {
                         let next_non_ws = Self::next_non_whitespace_char(content, next);
                         let closes_string = match role {
                             StringRole::Key => next_non_ws == Some(':'),
-                            StringRole::Value => {
-                                matches!(next_non_ws, Some(',' | '}' | ']'))
-                                    || next_non_ws.is_none()
-                            }
+                            StringRole::Value => Self::value_string_closes(
+                                content,
+                                next,
+                                match scopes.last() {
+                                    Some(Scope::Object { .. }) => {
+                                        Some(scope_keys.last().map_or(&[][..], Vec::as_slice))
+                                    }
+                                    _ => None,
+                                },
+                            ),
                         };
 
                         if closes_string {
+                            if matches!(role, StringRole::Key)
+                                && let Some(keys) = scope_keys.last_mut()
+                            {
+                                keys.push(repaired[key_start + 1..].to_string());
+                            }
                             repaired.push(ch);
                             if let Some(Scope::Object { phase }) = scopes.last_mut() {
                                 match role {
@@ -1774,6 +1841,7 @@ impl ChatRunner {
                     scopes.push(Scope::Object {
                         phase: ObjectPhase::ExpectKeyOrEnd,
                     });
+                    scope_keys.push(Vec::new());
                 }
                 '[' => {
                     if let Some(Scope::Object { phase }) = scopes.last_mut()
@@ -1783,10 +1851,12 @@ impl ChatRunner {
                     }
                     repaired.push(ch);
                     scopes.push(Scope::Array);
+                    scope_keys.push(Vec::new());
                 }
                 '}' | ']' => {
                     repaired.push(ch);
                     scopes.pop();
+                    scope_keys.pop();
                 }
                 '"' => {
                     let role = match scopes.last() {
@@ -1795,6 +1865,7 @@ impl ChatRunner {
                         }) => StringRole::Key,
                         _ => StringRole::Value,
                     };
+                    key_start = repaired.len();
                     repaired.push(ch);
                     in_string = Some(role);
                 }
@@ -1829,6 +1900,65 @@ impl ChatRunner {
         }
 
         repaired
+    }
+
+    /// Whether a `"` inside a value string, followed by `content[after..]`,
+    /// ends the string. A bare `,` `}` or `]` is not enough: quoted text such
+    /// as `"PingFang TC", sans-serif`, `"a"]` or `{"a": "1", "b": "2"}` would
+    /// end the string early. The quote must be followed by what can follow a
+    /// value in the protocol:
+    /// - in an item (`object_keys` is the keys it has so far), `,` then a
+    ///   protocol key it does not have yet and `:`, or `}` then the next item
+    ///   (`,` + `{`) or the array's closing `]` at the end. Items are flat, so
+    ///   nothing else can follow their `}`;
+    /// - in an array (`object_keys` is None), `,` then a value, or `]` then
+    ///   `,` `}` `]` or the end.
+    pub(super) fn value_string_closes(
+        content: &str,
+        after: usize,
+        object_keys: Option<&[String]>,
+    ) -> bool {
+        let at = Self::skip_json_whitespace(content, after);
+        let Some(ch) = content[at..].chars().next() else {
+            return true;
+        };
+        let rest = Self::skip_json_whitespace(content, at + ch.len_utf8());
+        let follows = &content[rest..];
+        match (ch, object_keys) {
+            (',', Some(keys)) => Self::object_key_at(follows).is_some_and(|key| {
+                AGENT_PROTOCOL_MESSAGE_KEYS.contains(&key) && !keys.iter().any(|seen| seen == key)
+            }),
+            ('}', Some(_)) => {
+                follows.is_empty()
+                    || follows
+                        .strip_prefix(']')
+                        .is_some_and(|tail| matches!(tail.trim(), "" | "```"))
+                    || follows
+                        .strip_prefix(',')
+                        .is_some_and(|tail| tail.trim_start().starts_with('{'))
+            }
+            (',', None) => matches!(
+                follows.chars().next(),
+                Some('"' | '{' | '[' | '-' | '0'..='9' | 't' | 'f' | 'n')
+            ),
+            (']', None) => {
+                follows.is_empty() || matches!(follows.chars().next(), Some(',' | '}' | ']'))
+            }
+            _ => false,
+        }
+    }
+
+    /// The key text starts with: `"identifier"` then `:`.
+    pub(super) fn object_key_at(text: &str) -> Option<&str> {
+        let rest = text.strip_prefix('"')?;
+        let end = rest.find('"')?;
+        let key = &rest[..end];
+        (!key.is_empty()
+            && key
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+            && rest[end + 1..].trim_start().starts_with(':'))
+        .then_some(key)
     }
 
     pub(super) fn find_json_string_end(content: &str, start: usize) -> Option<usize> {
@@ -2015,6 +2145,16 @@ impl ChatRunner {
 
     pub(super) fn normalize_protocol_send_intent(intent: &str) -> Option<String> {
         let normalized = intent.trim().to_ascii_lowercase();
+        // Common near-misses map onto the allowed set, so one stray word does
+        // not throw away an otherwise valid reply.
+        let normalized = match normalized.as_str() {
+            "review" | "ask" | "question" => "request".to_string(),
+            "answer" | "response" | "respond" => "reply".to_string(),
+            "fyi" | "info" | "inform" | "update" | "notice" => "notify".to_string(),
+            "blocked" | "block" => "blocker".to_string(),
+            "approve" | "approved" | "ack" | "acknowledge" => "confirm".to_string(),
+            _ => normalized,
+        };
         if PROTOCOL_SEND_INTENT_VALUES.contains(&normalized.as_str()) {
             Some(normalized)
         } else {
@@ -2165,6 +2305,19 @@ impl ChatRunner {
         content: &str,
     ) -> Result<Option<String>, serde_json::Error> {
         let trimmed = content.trim();
+        // A reply that opens a protocol array (`[` then `{`) is that array. If
+        // it does not parse, report it as invalid so the relaxed repair runs,
+        // rather than scanning on and taking a `{...}` or `[...]` quoted in
+        // its content for the reply.
+        if Self::opens_protocol_array(trimmed) {
+            return Self::extract_json_prefix(trimmed);
+        }
+        if let Some(fenced) = Self::fenced_block_body(trimmed)
+            && Self::opens_protocol_array(fenced)
+        {
+            return Self::extract_json_prefix(fenced);
+        }
+
         if matches!(trimmed.chars().next(), Some('[' | '{'))
             && let Ok(Some(candidate)) = Self::extract_json_prefix(trimmed)
         {
@@ -2189,6 +2342,12 @@ impl ChatRunner {
             }
         }
 
+        // After a preface, the first line that opens a protocol array is the
+        // reply; arrays quoted further inside it are not tried in its place.
+        if let Some(start) = Self::protocol_array_line_start(trimmed) {
+            return Self::extract_json_prefix(&trimmed[start..]);
+        }
+
         for (index, ch) in trimmed.char_indices() {
             if matches!(ch, '[' | '{')
                 && let Ok(Some(candidate)) = Self::extract_json_prefix(&trimmed[index..])
@@ -2198,6 +2357,66 @@ impl ChatRunner {
         }
 
         Ok(None)
+    }
+
+    /// Whether text opens like a protocol reply: `[`, then `{` after any space.
+    pub(super) fn opens_protocol_array(text: &str) -> bool {
+        let text = text.trim_start();
+        text.starts_with('[') && text[1..].trim_start().starts_with('{')
+    }
+
+    /// The body of the first fenced block (```json or ```) that opens a line,
+    /// up to the last closing fence, trimmed. None when there is no fence. A
+    /// fence inside a JSON string is written `\n```json` (escaped newline),
+    /// so it never opens a line and is not taken for the reply's fence.
+    pub(super) fn fenced_block_body(text: &str) -> Option<&str> {
+        let line_fence = |label: &str| {
+            text.match_indices(label)
+                .map(|(start, _)| start)
+                .find(|&start| start == 0 || text[..start].ends_with('\n'))
+        };
+        let (start, label_len) = match line_fence("```json") {
+            Some(start) => (start, 7),
+            None => (line_fence("```")?, 3),
+        };
+        let body_start = start + label_len;
+        let rest = &text[body_start..];
+        let body = match rest.rfind("```") {
+            Some(end) => &rest[..end],
+            None => rest,
+        };
+        Some(body.trim())
+    }
+
+    /// Where the first line that opens a protocol array starts (a line whose
+    /// text begins `[` then `{`). JSON strings escape their newlines, so a
+    /// quoted array never starts a line.
+    pub(super) fn protocol_array_line_start(text: &str) -> Option<usize> {
+        let mut start = 0usize;
+        for line in text.split_inclusive('\n') {
+            let indent = line.len() - line.trim_start().len();
+            if Self::opens_protocol_array(line) {
+                return Some(start + indent);
+            }
+            start += line.len();
+        }
+        None
+    }
+
+    /// The whole reply when it is one protocol array, bare, fenced or after a
+    /// preface: it opens with `[` and `{` and ends with `]`. Taken whole,
+    /// without counting brackets first, so quotes the repair has yet to escape
+    /// cannot cut it.
+    pub(super) fn whole_protocol_array(text: &str) -> Option<&str> {
+        let text = text.trim();
+        let body = if Self::opens_protocol_array(text) {
+            text
+        } else if let Some(fenced) = Self::fenced_block_body(text) {
+            fenced
+        } else {
+            &text[Self::protocol_array_line_start(text)?..]
+        };
+        (Self::opens_protocol_array(body) && body.ends_with(']')).then_some(body)
     }
 
     pub(super) fn extract_json_prefix(content: &str) -> Result<Option<String>, serde_json::Error> {
@@ -2387,7 +2606,7 @@ impl ChatRunner {
             prefix_hash: Self::prompt_prefix_hash(agent, team_protocol),
             ..Default::default()
         };
-        let messages =
+        let mut messages =
             match ChatMessage::find_by_session_id(&self.db.pool, source_message.session_id, None)
                 .await
             {
@@ -2397,6 +2616,19 @@ impl ChatRunner {
                     return context;
                 }
             };
+        // In an independent round, the other members' work stays out of the
+        // new-messages list and the handoff brief.
+        let blind = self
+            .load_blind_review_scope(source_message, session_agent.id)
+            .await
+            .unwrap_or_else(|err| {
+                tracing::warn!(error = %err, "continuation context: failed to load blind scope");
+                None
+            });
+        if let Some(blind) = &blind {
+            messages.retain(|message| !blind.hides_message(message));
+            context.independent = true;
+        }
         context.latest_message_id = messages.last().map(|message| message.id);
 
         let resumed = session_agent.state != ChatSessionAgentState::Dead
@@ -2430,7 +2662,13 @@ impl ChatRunner {
         // handoffs instead of reading the whole history file.
         if !context.has_cursor && messages.len() > 1 {
             context.handoff = self
-                .build_handoff_brief(&messages, source_message, members, session_agent.id)
+                .build_handoff_brief(
+                    &messages,
+                    source_message,
+                    members,
+                    session_agent.id,
+                    blind.as_ref(),
+                )
                 .await;
         }
         context

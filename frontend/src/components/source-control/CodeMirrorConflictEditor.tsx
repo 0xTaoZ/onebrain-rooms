@@ -955,7 +955,7 @@ const SyntaxCodeEditor: React.FC<{
   onEditorReady,
   onChange,
 }) => {
-  const { theme } = useWorkspace();
+  const { theme, paperScheme } = useWorkspace();
   const languageExtensions = useCodeLanguage(path);
   const focusExtensions = useMemo(
     () =>
@@ -983,7 +983,7 @@ const SyntaxCodeEditor: React.FC<{
       height="100%"
       readOnly={!editable}
       editable={editable}
-      theme={theme === 'paper' ? 'light' : theme}
+      theme={theme === 'paper' ? paperScheme : theme}
       extensions={[
         conflictEditorTheme,
         ...languageExtensions,

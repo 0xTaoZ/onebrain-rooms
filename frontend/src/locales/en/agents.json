@@ -219,5 +219,12 @@
   "agents.table.actions": "Actions",
   "agents.table.agent": "Agent",
   "agents.table.models": "Models",
-  "agents.table.status": "Status"
+  "agents.table.status": "Status",
+  "agents.launchSource.label": "Launch source",
+  "agents.launchSource.auto": "Auto (newest)",
+  "agents.launchSource.local": "Local CLI",
+  "agents.launchSource.pinned": "Pinned version",
+  "agents.launchSource.autoHint": "Uses your installed CLI once it is at least as new as the version this app pins; otherwise the pinned version.",
+  "agents.launchSource.localHint": "Always uses your installed CLI.",
+  "agents.launchSource.pinnedHint": "Always uses the version this app was tested with. Choose this if a newer CLI misbehaves."
 }

@@ -42,6 +42,11 @@ body[data-mode="paper"] .paper-conversation-row { display: flex; position: relat
 body[data-mode="paper"] .paper-conversation-row:hover { background: #f0f0f4; }
 body[data-mode="paper"] .paper-conversation-row[aria-current="page"] { background: #eeeef3; }
 body[data-mode="paper"] .paper-conversation-row[aria-current="page"]::before { content: ''; position: absolute; left: 0; top: 17px; bottom: 17px; width: 4px; border-radius: 0 4px 4px 0; background: var(--ink); }
+body[data-mode="paper"] .paper-conversation-item { position: relative; }
+body[data-mode="paper"] .paper-conversation-more { position: absolute; top: 50%; right: 10px; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: #ffffffd9; color: #5f5b70; opacity: 0; transform: translateY(-50%); transition: opacity .15s; cursor: pointer; }
+body[data-mode="paper"] .paper-conversation-more:hover { background: white; color: var(--ink); }
+body[data-mode="paper"] .paper-conversation-item:hover .paper-conversation-more, body[data-mode="paper"] .paper-conversation-item:focus-within .paper-conversation-more, body[data-mode="paper"] .paper-conversation-item[data-menu-open] .paper-conversation-more { opacity: 1; }
+@media (hover: none) { body[data-mode="paper"] .paper-conversation-more { opacity: 1; } }
 body[data-mode="paper"] .paper-group-avatar { display: grid; place-items: center; flex-shrink: 0; width: 48px; height: 48px; border: 1px solid #0000000a; border-radius: 50%; background: #eaeaf1; color: #777389; overflow: hidden; }
 body[data-mode="paper"] .paper-group-avatar-grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 2px; padding: 4px; }
 body[data-mode="paper"] .paper-group-avatar .paper-person-avatar, body[data-mode="paper"] .paper-mini-self { width: 18px; height: 18px; font-size: 8px; display: grid; place-items: center; border-radius: 50%; }
@@ -59,6 +64,10 @@ body[data-mode="paper"] .paper-contact-expand { color: var(--ink-tertiary); font
 body[data-mode="paper"] .paper-contact-detail { padding: 12px 0 0 46px; font-size: 12px; color: var(--ink-subtle); overflow-wrap: anywhere; }
 body[data-mode="paper"] .paper-contact-detail p { margin: 8px 0; }
 body[data-mode="paper"] .paper-contact-detail button, body[data-mode="paper"] .paper-manage-members { color: #4e56b8; cursor: pointer; font-size: 12px; }
+body[data-mode="paper"] .paper-resume-cli-list { display: flex; flex-direction: column; gap: 2px; max-height: 240px; overflow-y: auto; margin: 6px 0; padding: 4px; border: 1px solid var(--hairline); border-radius: 6px; }
+body[data-mode="paper"] .paper-resume-cli-list button { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 4px 6px; border-radius: 4px; text-align: left; color: var(--ink); }
+body[data-mode="paper"] .paper-resume-cli-list button:hover:not(:disabled) { background: var(--surface-2); }
+body[data-mode="paper"] .paper-resume-cli-list small { color: var(--ink-tertiary); font-size: 11px; }
 body[data-mode="paper"] .paper-manage-members { margin: 20px 6px; }
 body[data-mode="paper"] .paper-contact-caption, body[data-mode="paper"] .paper-list-notice, body[data-mode="paper"] .paper-rail-hint { color: var(--ink-tertiary); font-size: 12px; padding: 8px 6px; line-height: 1.7; }
 body[data-mode="paper"] .paper-list-notice button { display: block; color: var(--primary); cursor: pointer; }
@@ -81,7 +90,7 @@ body[data-mode="paper"] .paper-chat-messages { padding-right: 3px; }
 body[data-mode="paper"] [data-paper-message] { border: 0; background: transparent; padding: 10px 0 28px; gap: 13px; }
 body[data-mode="paper"] [data-paper-message] > span:first-child { width: 40px; height: 40px; border: 0; font-size: 12px; }
 body[data-mode="paper"] [data-paper-message="self"] { flex-direction: row-reverse; }
-body[data-mode="paper"] .paper-message-content { padding: 0; max-width: min(100%, 900px); }
+body[data-mode="paper"] .paper-message-content { padding: 0; max-width: min(100%, 760px); }
 body[data-mode="paper"] [data-paper-message="self"] .paper-message-content { padding: 16px 20px; border-radius: 22px 4px 22px 22px; background: #f5f2ec; flex: 0 1 auto; min-width: min(220px, 60%); }
 body[data-mode="paper"] [data-paper-message="agent"] .paper-message-content { padding: 14px 20px; border-radius: 4px 22px 22px 22px; background: #f5f5f7; }
 body[data-mode="paper"] .paper-message-meta { align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
@@ -89,8 +98,16 @@ body[data-mode="paper"] .paper-message-meta > span:last-child { margin-left: 0; 
 body[data-mode="paper"] .paper-chat-center > div:last-child > div:last-child { border-radius: 22px; padding: 16px 18px; min-height: 110px; }
 body[data-mode="paper"] .paper-chat-center textarea { font-family: inherit; font-size: 14px; line-height: 1.6; }
 body[data-mode="paper"] .paper-navigation button:focus-visible, body[data-mode="paper"] .paper-icon-button:focus-visible, body[data-mode="paper"] .paper-navigation select:focus-visible, body[data-mode="paper"] .paper-conversation-search:focus-within { outline: 2px solid var(--primary); outline-offset: 2px; }
+/* The conversation list folded away (PaperChatSidebar): only the rail stays. */
+body[data-mode="paper"] .paper-app-shell > aside:has(.paper-navigation[data-list-collapsed]) { width: 85px !important; }
+body[data-mode="paper"] .paper-app-shell > aside .paper-navigation[data-list-collapsed] .paper-conversation-panel { display: none; }
+body[data-mode="paper"] .paper-app-shell > aside .paper-navigation[data-list-collapsed] .paper-agent-rail { border-right: 0; }
+body[data-mode="paper"] .paper-list-collapse { margin-left: -6px; }
+/* In the narrow drawer the list never folds, so its button is not offered. */
+body[data-mode="paper"] .paper-app-shell > div .paper-list-collapse { display: none; }
 @media (max-width: 1000px) {
   body[data-mode="paper"] .paper-app-shell > aside { width: 324px !important; }
+  body[data-mode="paper"] .paper-app-shell > aside:has(.paper-navigation[data-list-collapsed]) { width: 85px !important; }
   body[data-mode="paper"] .paper-chat-center { padding: 14px 18px; }
   body[data-mode="paper"] .paper-chat-heading { padding: 18px; }
 }
@@ -216,3 +233,20 @@ body[data-mode="paper"] .paper-rail-person[data-status="i"] .agent-character-ima
   .diff-annotation-bar button,
   .diff-annotation-bar select { min-height: 36px; }
 }
+
+/* The first of two adjacent full-width marks, set half-width (AgentMarkdown).
+   PingFang has halt but not chws, and WebKit ignores text-spacing-trim. The
+   font is named outright: WebKit may not apply halt to a font it only falls
+   back to from -apple-system. */
+.cjk-halt { font-family: "PingFang TC", "PingFang SC", sans-serif; font-feature-settings: "halt"; }
+html:lang(zh-Hans) .cjk-halt { font-family: "PingFang SC", "PingFang TC", sans-serif; }
+html:lang(ja) .cjk-halt { font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", sans-serif; }
+html:lang(ko) .cjk-halt { font-family: "Apple SD Gothic Neo", sans-serif; }
+/* In bold the desktop app showed no half-width glyph, so there a closing mark
+   drops the space on its right with letter-spacing instead. An opening mark
+   before another one does the same, which closes up the next mark's leading
+   space; so does one whose partner sits in another element, as in （**「甲」**）,
+   where the browser's own trimming does not reach. */
+strong .cjk-halt-close, b .cjk-halt-close,
+strong .cjk-halt-open, b .cjk-halt-open,
+.cjk-halt-open.cjk-halt-cross { font-feature-settings: normal; letter-spacing: -0.5em; }

@@ -49,7 +49,7 @@ export type MemberQueuesBySessionAgentId = Record<string, MemberQueueSnapshot>;
 export type Theme = 'dark' | 'light' | 'paper';
 export type ThemePreference = Theme | 'system';
 
-export type Locale = 'en' | 'zh' | 'ja' | 'ko' | 'fr' | 'es';
+export type Locale = 'en' | 'zh' | 'zh-TW' | 'ja' | 'ko' | 'fr' | 'es';
 
 export interface Member {
   id: string;
@@ -116,6 +116,8 @@ export interface Message {
   runId?: string;
   sessionAgentId?: string;
   sourceMessageId?: string;
+  /** "Invalid reply, retrying" notice the runner posts before a protocol retry. */
+  protocolRetryNotice?: boolean;
   i18nKey?: string;
   i18nParams?: Record<string, string | number>;
   workflowCard?: WorkflowCardMessageReference;
@@ -1129,7 +1131,7 @@ export type AvailabilityInfo =
   | { type: 'INSTALLATION_FOUND' }
   | { type: 'NOT_FOUND' };
 
-export type AgentRunMode = 'auto' | 'local' | 'disabled';
+export type AgentRunMode = 'auto' | 'local' | 'pinned' | 'disabled';
 
 export type AgentRuntimeModelSource = 'runner' | 'profile_fallback' | 'none';
 

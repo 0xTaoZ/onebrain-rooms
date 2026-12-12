@@ -34,6 +34,8 @@ export interface WorkspaceContextProps {
   requestDispatchAcknowledgement?: (sessionId: string, pending: import('@/lib/chatQueueApi').NeedsAckDetails, retry: () => Promise<void>) => void;
   dispatchAcknowledgements?: Record<string, import('@/lib/chatQueueApi').DispatchAcknowledgement>;
   theme: Theme;
+  /** Colours of the paper layout, after following the system if asked. */
+  paperScheme: import('./workspaceContextUtils').PaperScheme;
   themePreference: ThemePreference;
   setTheme: (theme: ThemePreference) => void;
   locale: Locale;
@@ -105,6 +107,7 @@ export interface WorkspaceContextProps {
   archiveSession: (sessionId: string) => Promise<void>;
   pinSession: (sessionId: string, pinned: boolean) => Promise<void>;
   deleteSession: (sessionId: string) => Promise<void>;
+  clearSessionHistory: (sessionId: string) => Promise<void>;
   restoreSession: (sessionId: string) => Promise<void>;
   messagesAsync: AsyncResourceState<Message[]>;
   refreshMessages: () => Promise<void>;

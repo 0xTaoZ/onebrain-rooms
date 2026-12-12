@@ -11,7 +11,7 @@ import type { GitHubAccount } from '@/types';
  */
 export function GitHubConnectPanel({ onConnected }: { onConnected: (account: GitHubAccount) => void | Promise<void> }) {
   const { locale } = useWorkspace();
-  const zh = locale === 'zh';
+  const zh = (locale === 'zh' || locale === 'zh-TW');
   const [busy, setBusy] = useState<'cli' | 'token' | null>(null);
   const [token, setToken] = useState('');
   const [error, setError] = useState('');
@@ -40,11 +40,11 @@ export function GitHubConnectPanel({ onConnected }: { onConnected: (account: Git
           className="inline-flex items-center gap-1.5 rounded-md bg-[var(--primary)] px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
         >
           {busy === 'cli' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Github className="h-3.5 w-3.5" />}
-          {zh ? '使用 GitHub CLI 的登录' : 'Use my GitHub CLI login'}
+          {zh ? (locale === 'zh-TW' ? '使用 GitHub CLI 的登入' : '使用 GitHub CLI 的登录') : 'Use my GitHub CLI login'}
         </button>
         <p className="mt-1.5 text-[11px] text-[var(--ink-subtle)]">
           {zh
-            ? '读取本机 gh 已登录的账号。还没登录的话，先在终端运行 gh auth login。'
+            ? (locale === 'zh-TW' ? '讀取本機 gh 已登入的帳號。還沒登入的話，先在終端機執行 gh auth login。' : '读取本机 gh 已登录的账号。还没登录的话，先在终端运行 gh auth login。')
             : 'Uses the account gh is signed in to on this Mac. Not signed in yet? Run gh auth login in Terminal first.'}
         </p>
       </div>
@@ -56,7 +56,7 @@ export function GitHubConnectPanel({ onConnected }: { onConnected: (account: Git
         }}
       >
         <label className="text-[11px] text-[var(--ink-subtle)]" htmlFor="github-token-input">
-          {zh ? '或者粘贴一个 Personal Access Token（需要 repo 权限）' : 'Or paste a personal access token (needs repo access)'}
+          {zh ? (locale === 'zh-TW' ? '或者貼上一個 Personal Access Token（需要 repo 權限）' : '或者粘贴一个 Personal Access Token（需要 repo 权限）') : 'Or paste a personal access token (needs repo access)'}
         </label>
         <div className="flex gap-2">
           <input
@@ -76,13 +76,13 @@ export function GitHubConnectPanel({ onConnected }: { onConnected: (account: Git
             className="inline-flex items-center gap-1.5 rounded-md border border-[var(--hairline)] px-3 py-1.5 text-xs font-medium text-[var(--ink-subtle)] hover:text-[var(--ink)] disabled:opacity-50"
           >
             {busy === 'token' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <KeyRound className="h-3.5 w-3.5" />}
-            {zh ? '连接' : 'Connect'}
+            {zh ? (locale === 'zh-TW' ? '連線' : '连接') : 'Connect'}
           </button>
         </div>
       </form>
       <p className="text-[11px] text-[var(--ink-tertiary)]">
         {zh
-          ? '令牌只保存在这台 Mac 上（加密），不会经过任何第三方服务器。'
+          ? (locale === 'zh-TW' ? '令牌只儲存在這台 Mac 上（加密），不會經過任何第三方伺服器。' : '令牌只保存在这台 Mac 上（加密），不会经过任何第三方服务器。')
           : 'The token stays on this Mac, encrypted, and never passes through a third-party server.'}
       </p>
       {error && <p role="alert" className="text-xs text-red-400">{error}</p>}

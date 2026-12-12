@@ -30,6 +30,10 @@ pub fn router(deployment: &DeploymentImpl) -> Router<DeploymentImpl> {
                 .delete(sessions::delete_session),
         )
         .route("/archive", axum::routing::post(sessions::archive_session))
+        .route(
+            "/clear-history",
+            axum::routing::post(sessions::clear_session_history),
+        )
         .route("/restore", axum::routing::post(sessions::restore_session))
         .route("/pin", axum::routing::post(sessions::pin_session))
         .route("/unpin", axum::routing::post(sessions::unpin_session))
@@ -63,6 +67,18 @@ pub fn router(deployment: &DeploymentImpl) -> Router<DeploymentImpl> {
         .route(
             "/agents/{session_agent_id}/stop",
             axum::routing::post(sessions::stop_session_agent),
+        )
+        .route(
+            "/agents/{session_agent_id}/reset-context",
+            axum::routing::post(sessions::reset_session_agent_context),
+        )
+        .route(
+            "/agents/{session_agent_id}/cli-sessions",
+            get(sessions::list_member_cli_sessions),
+        )
+        .route(
+            "/agents/{session_agent_id}/resume-cli-session",
+            axum::routing::post(sessions::resume_member_cli_session),
         )
         .route("/queue", get(queues::list_session_queue))
         .route(

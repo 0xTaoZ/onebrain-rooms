@@ -219,5 +219,12 @@
   "agents.table.actions": "Actions",
   "agents.table.agent": "Agent",
   "agents.table.models": "Modèles",
-  "agents.table.status": "Statut"
+  "agents.table.status": "Statut",
+  "agents.launchSource.label": "Source de lancement",
+  "agents.launchSource.auto": "Auto (la plus récente)",
+  "agents.launchSource.local": "CLI locale",
+  "agents.launchSource.pinned": "Version épinglée",
+  "agents.launchSource.autoHint": "Utilise votre CLI installée dès qu'elle est au moins aussi récente que la version épinglée par l'app ; sinon la version épinglée.",
+  "agents.launchSource.localHint": "Utilise toujours votre CLI installée.",
+  "agents.launchSource.pinnedHint": "Utilise toujours la version testée avec l'app. Choisissez-la si une CLI plus récente pose problème."
 }

@@ -2,6 +2,7 @@
   "shortcuts.command.commandPalette.open": "コマンドパレットを開く",
   "shortcuts.command.shortcuts.help.open": "ショートカットヘルプ",
   "shortcuts.command.sidebar.right.toggle": "右サイドバーを切り替える",
+  "shortcuts.command.chat.screen.clear": "画面をクリア",
   "shortcuts.command.shortcuts.settings.open": "キーボードショートカット設定を開く",
   "shortcuts.command.agent-runtime.sidebar.toggle": "エージェントナビゲーションを切り替える",
   "shortcuts.command.project.create": "プロジェクトを作成",

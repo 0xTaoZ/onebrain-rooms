@@ -473,6 +473,7 @@ function WorkspaceLayout() {
   const {
     t,
     theme,
+    paperScheme,
     themePreference,
     locale,
     setTheme,
@@ -2334,7 +2335,7 @@ function WorkspaceLayout() {
       {onboardingOverlay?.mode === "upgrade" && (
         <VersionUpdatePage
           currentVersion={currentUpgradeVersion}
-          theme={theme}
+          theme={theme === 'paper' ? (paperScheme === 'dark' ? 'dark' : 'light') : theme}
           t={t}
           onClose={() => setOnboardingOverlay(null)}
           versionUpdateInfo={versionUpdate.info}

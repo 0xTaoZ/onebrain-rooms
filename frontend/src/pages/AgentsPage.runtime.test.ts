@@ -28,7 +28,7 @@ const kiroCliSchema = JSON.parse(
   ),
 ) as { properties?: Record<string, { properties?: Record<string, unknown> }> };
 
-assert.match(source, /useEffect\(\(\) => \{[\s\S]*?agentRuntimeApi[\s\S]*?\.getDiagnostics\(runner\.runner_type, \{ workspacePath \}\)[\s\S]*?\}, \[refreshRevision, runner\.runner_type, workspacePath\]\);/u);
+assert.match(source, /useEffect\(\(\) => \{[\s\S]*?agentRuntimeApi[\s\S]*?\.getDiagnostics\(runner\.runner_type, \{ workspacePath \}\)[\s\S]*?\}, \[refreshRevision, runner\.runner_type, runner\.run_mode, workspacePath\]\);/u);
 assert.doesNotMatch(source, /diagnosticsRefreshKey|refreshKey/iu);
 assert.match(
   source,
@@ -256,7 +256,7 @@ assert.match(
 );
 assert.match(
   source,
-  /agentRuntimeApi[\s\S]*?\.getDiagnostics\(runner\.runner_type, \{ workspacePath \}\)[\s\S]*?\[refreshRevision, runner\.runner_type, workspacePath\]/u,
+  /agentRuntimeApi[\s\S]*?\.getDiagnostics\(runner\.runner_type, \{ workspacePath \}\)[\s\S]*?\[refreshRevision, runner\.runner_type, runner\.run_mode, workspacePath\]/u,
 );
 assert.doesNotMatch(source, /\[\.\.\.models, selectedModel\]/u);
 assert.match(

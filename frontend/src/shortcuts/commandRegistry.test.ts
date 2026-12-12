@@ -6,10 +6,10 @@ import {
 } from './commandRegistry';
 import { expectedCommandRegistry } from './commandRegistry.test-fixture';
 
-assert.equal(expectedCommandRegistry.length, 57);
-assert.equal(new Set(expectedCommandRegistry.map((item) => item.id)).size, 57);
+assert.equal(expectedCommandRegistry.length, 58);
+assert.equal(new Set(expectedCommandRegistry.map((item) => item.id)).size, 58);
 assert.deepEqual(commandRegistry, expectedCommandRegistry);
-assert.equal(new Set(commandRegistry.map((item) => item.id)).size, 57);
+assert.equal(new Set(commandRegistry.map((item) => item.id)).size, 58);
 assert.deepEqual(shortcutCategoryOrder, [
   'shortcuts.category.generalSearch',
   'shortcuts.category.workspaceNavigation',
@@ -27,7 +27,7 @@ assert.deepEqual(
 );
 assert.deepEqual(
   categoryGroups.map((group) => group.commands.length),
-  [3, 8, 2, 11, 8, 7, 16, 2],
+  [3, 9, 2, 11, 8, 7, 16, 2],
 );
 assert.equal(
   commandRegistry.some(

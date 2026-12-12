@@ -129,7 +129,9 @@ impl ProtocolPeer {
                                     self.handle_control_request(&client, request_id, request)
                                         .await;
                                 }
-                                Ok(CLIMessage::Result(_)) => {
+                                Ok(CLIMessage::Result(result))
+                                    if !is_background_turn_result(&result) =>
+                                {
                                     return Ok(ReadLoopExit::ResultReceived);
                                 }
                                 _ => {}
@@ -257,5 +259,48 @@ impl ProtocolPeer {
             SDKControlRequestType::SetPermissionMode { mode },
         ))
         .await
+    }
+}
+
+/// Whether a `result` closes a turn Claude ran on its own rather than the
+/// user's prompt. Resuming a session whose background tasks were cut off
+/// first runs an empty turn for their notifications; its result comes before
+/// the reply, and taking it as the end of the run drops the prompt (and the
+/// next resume does the same again).
+fn is_background_turn_result(result: &serde_json::Value) -> bool {
+    is_background_origin(result.get("origin"))
+}
+
+/// Whether a result's `origin` marks a turn Claude ran for background task
+/// notifications rather than for the prompt.
+pub(crate) fn is_background_origin(origin: Option<&serde_json::Value>) -> bool {
+    origin
+        .and_then(|origin| origin.get("kind"))
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|kind| kind == "task-notification")
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::is_background_turn_result;
+
+    #[test]
+    fn only_a_task_notification_turn_is_skipped() {
+        // Captured from a resumed run whose background shells were stopped.
+        let notification = json!({
+            "type": "result", "subtype": "success", "num_turns": 0,
+            "result": "", "origin": { "kind": "task-notification" }
+        });
+        assert!(is_background_turn_result(&notification));
+
+        let reply = json!({
+            "type": "result", "subtype": "success", "num_turns": 3,
+            "result": "[]"
+        });
+        assert!(!is_background_turn_result(&reply));
+        let other_origin = json!({ "type": "result", "origin": { "kind": "user" } });
+        assert!(!is_background_turn_result(&other_origin));
     }
 }

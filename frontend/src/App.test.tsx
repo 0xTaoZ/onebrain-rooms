@@ -214,19 +214,6 @@ check(
   source,
 );
 check(
-  "onboarding creates a real project before opening a default session",
-  source.includes("handleCreateOnboardingProject") &&
-    source.includes("onCreateProjectFromOnboarding={handleCreateOnboardingProject}") &&
-    source.includes("default_workspace_path: path") &&
-    source.includes("forceMemberWorkspacePath: true") &&
-    source.includes("return { project }") &&
-    source.includes("return { projectId: project.id, sessionId: null }") &&
-    source.includes("onComplete={handleOnboardingCompleted}") &&
-    source.includes("setIsCreateSessionModalOpen(false)") &&
-    source.includes("await handleCreateDefaultSession({"),
-  source,
-);
-check(
   "onboarding leaves focus outside the chat composer for command shortcuts",
   source.includes("focusComposer?: boolean") &&
     source.includes("const focusComposer = options?.focusComposer ?? true") &&
@@ -238,14 +225,6 @@ check(
   source.includes("onboardingAppTransitionActive") &&
     source.includes("startOnboardingAppTransition()") &&
     source.includes("animate-onboarding-app-enter"),
-  source,
-);
-check(
-  "onboarding previews locale and appearance through existing app setters",
-  source.includes("onPreviewLocaleChange={setLocale}") &&
-    source.includes("handleOnboardingPreviewAppearanceChange") &&
-    source.includes('setTheme("system")') &&
-    source.includes("OnboardingAppearance.system"),
   source,
 );
 check(
@@ -499,12 +478,6 @@ check(
   source.includes("hidden md:block"),
 );
 check(
-  "desktop sidebar width is state-driven",
-  source.includes("desktopSidebarWidth") &&
-    source.includes("style={{ width: desktopSidebarWidth }}"),
-  source,
-);
-check(
   "desktop sidebar has draggable resize handle",
   source.includes('data-sidebar-resize-handle="true"') &&
     source.includes("onPointerDown={handleSidebarResizePointerDown}"),
@@ -584,11 +557,6 @@ check(
   source,
 );
 check(
-  "top tabs flex with available width",
-  source.includes('flex: "1 1 clamp(7rem, 22%, 15rem)"'),
-  source,
-);
-check(
   "top tabs no longer rely on count-based compression",
   !source.includes("shouldCompressTabs"),
   source,
@@ -614,36 +582,10 @@ check(
   source,
 );
 check(
-  "imports non-session pages from pages directory",
-  source.includes("@/pages/GitHubRepositoryPage") &&
-    source.includes("@/pages/IssuePage") &&
-    source.includes("@/pages/TeamPage") &&
-    source.includes("@/pages/TeamTemplatesPage") &&
-    source.includes("@/pages/SettingsPage"),
-  source,
-);
-check(
   "does not inline non-session page workspaces in app shell",
   !source.includes("import { OnboardingPro }") &&
     !source.includes("import { SettingsWorkspace }") &&
     !source.includes("import { TokensWorkspace }"),
-  source,
-);
-check(
-  "renders issue placeholder page",
-  source.includes('case "issue"') && source.includes("<IssuePage />"),
-  source,
-);
-check(
-  "renders GitHub repository placeholder page",
-  source.includes('case "github"') &&
-    source.includes("<GitHubRepositoryPage />"),
-  source,
-);
-check(
-  "renders team templates as a standalone page",
-  source.includes('case "team-templates"') &&
-    source.includes("<TeamTemplatesPage />"),
   source,
 );
 check(

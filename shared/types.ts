@@ -578,7 +578,7 @@ export type SkillCategory = { id: string, name: string, description: string | nu
 
 export type InstalledNativeSkill = { skill: ChatSkill, enabled: boolean, can_toggle: boolean, native_path: string, config_path: string | null, };
 
-export type AgentRunMode = "auto" | "local" | "disabled";
+export type AgentRunMode = "auto" | "local" | "pinned" | "disabled";
 
 export type AgentRuntimeConfig = { runner_type: BaseCodingAgent, run_mode: AgentRunMode, env_json: { [key in string]?: string }, executor_options: JsonValue, updated_at: string, };
 
@@ -880,6 +880,10 @@ default_effort: string | null, };
 export type ModelPreset = { model: string, effort: string | null, };
 
 export type ModelCatalog = { runner: string, models: Array<ModelChoice>,
+/**
+ * Runner-level thinking-effort options, even when no model list was discovered yet.
+ */
+supported_efforts: Array<string>,
 /**
  * Where the list was read from, so the UI can say so.
  */

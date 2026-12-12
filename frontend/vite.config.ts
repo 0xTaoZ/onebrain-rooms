@@ -38,7 +38,10 @@ export default defineConfig(() => {
       include: ['@unovis/react', '@unovis/ts'],
     },
     server: {
-      host: true,
+      // Loopback only: the /api proxy rewrites Host to localhost, so exposing the dev
+      // server would hand the unauthenticated local API to the whole network.
+      // Set FRONTEND_HOST=0.0.0.0 to opt in deliberately.
+      host: process.env.FRONTEND_HOST || 'localhost',
       port: parseInt(process.env.FRONTEND_PORT || '3003', 10),
       proxy: {
         '/api': {

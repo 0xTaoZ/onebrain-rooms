@@ -582,3 +582,79 @@ fn tailscale_listener_accepts_only_tailnet_peers() {
     let lan: std::net::IpAddr = "192.168.1.10".parse().unwrap();
     assert!(peer_allowed(lan, "192.168.1.20".parse().unwrap()));
 }
+
+#[tokio::test]
+async fn login_page_allows_only_its_own_pairing_script() {
+    let (_, app, _) = fixture();
+    let response = app
+        .clone()
+        .oneshot(
+            request(Method::GET, "/", None, None)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    // "no-referrer" makes browsers send `Origin: null` on the form post,
+    // which the same-origin check then refuses.
+    assert_eq!(
+        response.headers().get(header::REFERRER_POLICY).unwrap(),
+        "same-origin"
+    );
+    let csp = response
+        .headers()
+        .get("content-security-policy")
+        .and_then(|value| value.to_str().ok())
+        .unwrap()
+        .to_string();
+    use base64::Engine as _;
+    let script = include_str!("login.js");
+    let script_hash = base64::engine::general_purpose::STANDARD.encode(hash(script));
+    assert!(
+        csp.contains(&format!("script-src 'sha256-{script_hash}'")),
+        "{csp}"
+    );
+    let body = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    let html = String::from_utf8(body.to_vec()).unwrap();
+    assert!(html.contains(&format!("<script>{script}</script>")));
+    assert!(!html.contains("{{SCRIPT}}"));
+}
+
+#[tokio::test]
+async fn paired_devices_cannot_list_or_resume_terminal_conversations() {
+    let (_, app, secret) = fixture();
+    let response = login(&app, &secret).await;
+    let cookie = response
+        .headers()
+        .get(header::SET_COOKIE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        .unwrap()
+        .to_string();
+    for (method, path) in [
+        (Method::GET, "/api/chat/sessions/1/agents/2/cli-sessions"),
+        (
+            Method::POST,
+            "/api/chat/sessions/1/agents/2/resume-cli-session",
+        ),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(
+                request(
+                    method,
+                    path,
+                    Some(&cookie),
+                    Some("https://192.168.1.2:4433"),
+                )
+                .body(Body::empty())
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{path}");
+    }
+}

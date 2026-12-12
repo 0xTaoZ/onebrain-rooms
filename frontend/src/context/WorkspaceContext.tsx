@@ -1,4 +1,5 @@
 import { resolveUserMessageMentions } from "@/lib/userMessageRouting";
+import { setChatClearedAt } from './workspace/chatScreenClear';
 import { NeedsAckError } from '@/lib/chatQueueApi';
 import { useDispatchAcknowledgements } from './workspace/useWorkspaceChatRuntime';
 import React, {
@@ -125,6 +126,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
   const workspaceState = useWorkspaceState();
   const {
     themePreference,
+    paperScheme,
     setThemePreferenceState,
     systemTheme,
     setSystemTheme,
@@ -970,6 +972,30 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
     }
   }, [applyChatRuntimeSnapshot, dispatchChatDeliverySync]);
 
+  const clearSessionHistory = useCallback(
+    async (sessionId: string): Promise<void> => {
+      try {
+        await chatSessionsApi.clearHistory(sessionId);
+        // Nothing is left to hide, so a stale clear point would only confuse.
+        setChatClearedAt(sessionId, null);
+        if (activeSessionIdRef.current === sessionId) {
+          await refreshMessages();
+        } else {
+          setAllMessages((prev) => ({ ...prev, [sessionId]: [] }));
+        }
+      } catch (err) {
+        showToast(
+          err instanceof Error
+            ? `Clear failed: ${err.message}`
+            : 'Clear failed.',
+          'error',
+        );
+        throw err;
+      }
+    },
+    [refreshMessages, setAllMessages],
+  );
+
   // Mark a session agent as stop-requested without removing its visible
   // delivery card. The card should switch directly to the backend's
   // persisted "Agent stopped" message, avoiding an empty gap while the stop
@@ -1700,6 +1726,9 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
       meta.mentions = routeMentions;
     }
     meta.client_message_id = userMsgId;
+    if (options.independent) {
+      meta.independent = true;
+    }
     if (options.quotedMessage) {
       meta.reference = { message_id: options.quotedMessage.id };
     }
@@ -1805,6 +1834,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         dispatchAcknowledgements,
         requestDispatchAcknowledgement,
         theme,
+        paperScheme,
         themePreference,
         setTheme,
         locale,
@@ -1875,6 +1905,7 @@ export const WorkspaceProvider: React.FC<{ children: React.ReactNode }> = ({
         archiveSession,
         pinSession,
         deleteSession,
+        clearSessionHistory,
         restoreSession,
         messagesAsync,
         refreshMessages,
