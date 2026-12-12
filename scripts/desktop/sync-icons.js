@@ -10,6 +10,8 @@ const icons = path.join(root, 'src-tauri/icons');
 const generated = fs.mkdtempSync(path.join(os.tmpdir(), 'onebrain-icons-'));
 
 try {
+  // src-tauri/icons is generated (and ignored by git), so a fresh clone has none.
+  fs.mkdirSync(icons, { recursive: true });
   execFileSync(process.execPath, [tauriCli, 'icon', source, '-o', generated], {
     cwd: root,
     stdio: 'inherit',
