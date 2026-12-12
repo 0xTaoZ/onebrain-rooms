@@ -475,29 +475,19 @@ fn member_workspace(session: &ChatSession, member: &ChatSessionAgent) -> Option<
         .filter(|path| !path.trim().is_empty())
 }
 
-/// Both directories exist and resolve to the same place. A conversation
-/// without a known folder, or a member without a workspace, never matches:
-/// resuming would run one project's conversation in another's folder.
-fn same_directory(a: Option<&str>, b: Option<&str>) -> bool {
-    let (Some(a), Some(b)) = (a, b) else {
-        return false;
-    };
-    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => false,
-    }
-}
-
 /// The member's CLI conversations that ran in its own workspace.
 async fn cli_sessions_for_member(
     source: services::services::cli_sessions::CliSessionSource,
     workspace: Option<String>,
 ) -> Result<Vec<services::services::cli_sessions::CliSession>, ApiError> {
+    let Some(workspace) = workspace else {
+        return Ok(Vec::new());
+    };
     tokio::task::spawn_blocking(move || {
-        services::services::cli_sessions::list_local_sessions(source)
-            .into_iter()
-            .filter(|found| same_directory(found.cwd.as_deref(), workspace.as_deref()))
-            .collect()
+        services::services::cli_sessions::list_local_sessions(
+            source,
+            std::path::Path::new(&workspace),
+        )
     })
     .await
     .map_err(|err| ApiError::BadRequest(err.to_string()))

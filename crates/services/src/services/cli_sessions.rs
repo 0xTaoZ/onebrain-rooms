@@ -15,7 +15,7 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::Value;
 
-/// How many of the newest transcripts to look at.
+/// Maximum number of matching conversations returned for one workspace.
 const MAX_SESSIONS: usize = 30;
 /// How much of each transcript to read for its header and first request.
 const HEAD_BYTES: u64 = 256 * 1024;
@@ -61,14 +61,13 @@ fn newest_files(root: &Path, depth: usize, keep: &dyn Fn(&Path) -> bool) -> Vec<
     }
     let mut files = Vec::new();
     walk(root, depth, keep, &mut files);
-    files.sort_by_key(|path| {
+    files.sort_by_cached_key(|path| {
         std::cmp::Reverse(
             fs::metadata(path)
                 .and_then(|meta| meta.modified())
                 .unwrap_or(SystemTime::UNIX_EPOCH),
         )
     });
-    files.truncate(MAX_SESSIONS);
     files
 }
 
@@ -172,17 +171,16 @@ fn codex_session(path: &Path) -> Option<CliSession> {
 }
 
 /// Recent Claude Code conversations under `claude_root` (usually `~/.claude`).
-pub fn list_claude_sessions(claude_root: &Path) -> Vec<CliSession> {
+fn list_claude_sessions(claude_root: &Path) -> impl Iterator<Item = CliSession> + use<> {
     newest_files(&claude_root.join("projects"), 1, &|path| {
         path.extension().is_some_and(|ext| ext == "jsonl")
     })
-    .iter()
-    .filter_map(|path| claude_session(path))
-    .collect()
+    .into_iter()
+    .filter_map(|path| claude_session(&path))
 }
 
 /// Recent Codex conversations under `codex_root` (usually `~/.codex`).
-pub fn list_codex_sessions(codex_root: &Path) -> Vec<CliSession> {
+fn list_codex_sessions(codex_root: &Path) -> impl Iterator<Item = CliSession> + use<> {
     newest_files(&codex_root.join("sessions"), 4, &|path| {
         path.extension().is_some_and(|ext| ext == "jsonl")
             && path
@@ -190,19 +188,43 @@ pub fn list_codex_sessions(codex_root: &Path) -> Vec<CliSession> {
                 .and_then(|name| name.to_str())
                 .is_some_and(|name| name.starts_with("rollout-"))
     })
-    .iter()
-    .filter_map(|path| codex_session(path))
-    .collect()
+    .into_iter()
+    .filter_map(|path| codex_session(&path))
 }
 
 /// The user's recent conversations for `source`, from their home directory.
-pub fn list_local_sessions(source: CliSessionSource) -> Vec<CliSession> {
+pub fn list_local_sessions(source: CliSessionSource, workspace: &Path) -> Vec<CliSession> {
     let Some(home) = dirs::home_dir() else {
         return Vec::new();
     };
+    sessions_in_workspace(source, &home, workspace)
+}
+
+fn sessions_in_workspace(
+    source: CliSessionSource,
+    home: &Path,
+    workspace: &Path,
+) -> Vec<CliSession> {
+    let Ok(workspace) = fs::canonicalize(workspace) else {
+        return Vec::new();
+    };
+    let matches_workspace = |session: &CliSession| {
+        session
+            .cwd
+            .as_ref()
+            .and_then(|cwd| fs::canonicalize(cwd).ok())
+            .as_ref()
+            == Some(&workspace)
+    };
     match source {
-        CliSessionSource::ClaudeCode => list_claude_sessions(&home.join(".claude")),
-        CliSessionSource::Codex => list_codex_sessions(&home.join(".codex")),
+        CliSessionSource::ClaudeCode => list_claude_sessions(&home.join(".claude"))
+            .filter(matches_workspace)
+            .take(MAX_SESSIONS)
+            .collect(),
+        CliSessionSource::Codex => list_codex_sessions(&home.join(".codex"))
+            .filter(matches_workspace)
+            .take(MAX_SESSIONS)
+            .collect(),
     }
 }
 
@@ -249,7 +271,7 @@ mod tests {
             &[json!({"type": "user", "message": {"content": "notes"}})],
         );
 
-        let sessions = list_claude_sessions(root.path());
+        let sessions: Vec<_> = list_claude_sessions(root.path()).collect();
         assert_eq!(sessions.len(), 1);
         assert_eq!(sessions[0].id, id);
         assert_eq!(sessions[0].cwd.as_deref(), Some("/Users/me/app"));
@@ -275,11 +297,61 @@ mod tests {
             &[json!({"type": "session_meta", "payload": {"id": "nope"}})],
         );
 
-        let sessions = list_codex_sessions(root.path());
+        let sessions: Vec<_> = list_codex_sessions(root.path()).collect();
         assert_eq!(sessions.len(), 1);
         assert_eq!(sessions[0].id, "thread-1");
         assert_eq!(sessions[0].title, "Add a QR code");
         assert_eq!(sessions[0].source, CliSessionSource::Codex);
+    }
+
+    #[test]
+    fn newer_sessions_in_another_workspace_do_not_displace_matching_sessions() {
+        let home = tempfile::tempdir().unwrap();
+        let wanted = home.path().join("project-a");
+        let other = home.path().join("project-b");
+        fs::create_dir(&wanted).unwrap();
+        fs::create_dir(&other).unwrap();
+        for source in [CliSessionSource::ClaudeCode, CliSessionSource::Codex] {
+            for i in 0..=2 * MAX_SESSIONS {
+                let cwd = if i <= MAX_SESSIONS { &wanted } else { &other };
+                let id = uuid::Uuid::from_u128(i as u128).to_string();
+                let (path, lines) = match source {
+                    CliSessionSource::ClaudeCode => (
+                        home.path()
+                            .join(".claude/projects/project")
+                            .join(format!("{id}.jsonl")),
+                        vec![json!({"type":"user","cwd":cwd,"message":{"content":"test"}})],
+                    ),
+                    CliSessionSource::Codex => (
+                        home.path()
+                            .join(".codex/sessions")
+                            .join(format!("rollout-{id}.jsonl")),
+                        vec![
+                            json!({"type":"session_meta","payload":{"id":id,"cwd":cwd}}),
+                            json!({"type":"event_msg","payload":{"type":"user_message","message":"test"}}),
+                        ],
+                    ),
+                };
+                write_lines(&path, &lines);
+                fs::File::options()
+                    .write(true)
+                    .open(path)
+                    .unwrap()
+                    .set_modified(
+                        SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1000 + i as u64),
+                    )
+                    .unwrap();
+            }
+            let ids: Vec<_> = sessions_in_workspace(source, home.path(), &wanted)
+                .into_iter()
+                .map(|session| session.id)
+                .collect();
+            let expected: Vec<_> = (1..=MAX_SESSIONS)
+                .rev()
+                .map(|i| uuid::Uuid::from_u128(i as u128).to_string())
+                .collect();
+            assert_eq!(ids, expected);
+        }
     }
 
     #[test]
