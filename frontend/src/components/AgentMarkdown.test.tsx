@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { AgentMarkdown, extractAgentMarkdownParts } from './AgentMarkdown';
+import {
+  AgentMarkdown,
+  cjkFriendlyEmphasis,
+  extractAgentMarkdownParts,
+} from './AgentMarkdown';
 import { htmlLangForLocale } from '../context/workspace/workspaceContextUtils';
 
 // Only the first non-empty line addresses anyone.
@@ -28,7 +32,7 @@ assert.doesNotMatch(punctuation, /text-spacing-trim/);
 // An opening mark first in a pair is marked half-width but not as closing.
 assert.match(
   renderToStaticMarkup(<AgentMarkdown content={'見（「甲」）'} />),
-  /見<span class="cjk-halt">（<\/span>「甲<span class="cjk-halt cjk-halt-close">」<\/span>）/,
+  /見<span class="cjk-halt cjk-halt-open">（<\/span>「甲<span class="cjk-halt cjk-halt-close">」<\/span>）/,
 );
 
 // A pair split by markup still closes up: the mark before the boundary is
@@ -57,5 +61,27 @@ assert.equal(htmlLangForLocale('zh-TW'), 'zh-Hant');
 assert.equal(htmlLangForLocale('zh'), 'zh-Hans');
 assert.equal(htmlLangForLocale('ja'), 'ja');
 assert.equal(htmlLangForLocale('en'), 'en');
+
+// ---- Bold next to Chinese punctuation ----------------------------------------
+const bold = (md: string) => renderToStaticMarkup(<AgentMarkdown content={md} />);
+// A closing ** after punctuation and before a letter still closes.
+assert.match(bold('**他說「好」。**接著是一般文字。'), /<strong>他說「好<span class="cjk-halt cjk-halt-close">」<\/span>。<\/strong>接著/);
+// An opening ** after a letter and before punctuation still opens.
+assert.match(bold('文字**「引號」**後面'), /文字<strong>「引號」<\/strong>後面/);
+// The zero-width spaces used for this never reach the page.
+assert.ok(!bold('**他說「好」。**接著').includes('​'));
+// Runs of bold separated by punctuation still pair up as written.
+assert.match(bold('**重點**、**次重點**、**再一個**。'), /<strong>重點<\/strong>、<strong>次重點<\/strong>、<strong>再一個<\/strong>。/);
+// Code is left alone.
+assert.equal(cjkFriendlyEmphasis('`。**接`'), '`。**接`');
+assert.equal(cjkFriendlyEmphasis('```\n。**接\n```'), '```\n。**接\n```');
+// Plain English emphasis is untouched.
+assert.equal(cjkFriendlyEmphasis('a **b** c'), 'a **b** c');
+
+// An opening pair split by markup trims the first mark.
+assert.match(
+  bold('見（**「甲」**）與（「乙」）。'),
+  /見<span class="cjk-halt cjk-halt-open cjk-halt-cross">（<\/span><strong>/,
+);
 
 console.log('agent markdown tests passed');
