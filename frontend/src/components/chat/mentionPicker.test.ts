@@ -11,7 +11,8 @@ registerHooks({
   },
 });
 
-const { mentionQueryAt, filterMentionMembers } = await import('./ChatComposer');
+const { mentionQueryAt, filterMentionMembers, insertMentionText, isImeComposingKey } =
+  await import('./ChatComposer');
 
 // The picker follows the @ word at the cursor.
 assert.equal(mentionQueryAt('@', 1), '');
@@ -32,5 +33,24 @@ assert.deepEqual(
 );
 // @all names no member, so the picker closes and Enter sends the message.
 assert.deepEqual(filterMentionMembers(members, 'all'), []);
+
+// Inserting a member replaces the @ word and leaves exactly one space after it.
+assert.deepEqual(insertMentionText('hi @ag', 6, 6, '@agy'), { value: 'hi @agy ', cursor: 8 });
+assert.deepEqual(
+  insertMentionText('@cl 看一下', 3, 3, '@claude'),
+  { value: '@claude 看一下', cursor: 8 },
+  'an existing space is reused, not doubled',
+);
+assert.deepEqual(
+  insertMentionText('請看看', 3, 3, '@codex'),
+  { value: '請看看 @codex ', cursor: 11 },
+  'glued text gets a leading space',
+);
+
+// Enter while an IME is composing (Zhuyin, Pinyin) never sends.
+assert.equal(isImeComposingKey({ key: 'Enter', nativeEvent: { isComposing: true } }), true);
+assert.equal(isImeComposingKey({ key: 'Enter', keyCode: 229 }), true, 'WebKit after compositionend');
+assert.equal(isImeComposingKey({ key: 'Process' }), true);
+assert.equal(isImeComposingKey({ key: 'Enter', keyCode: 13, nativeEvent: { isComposing: false } }), false);
 
 console.log('mention picker tests passed');
