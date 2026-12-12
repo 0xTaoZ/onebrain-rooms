@@ -218,13 +218,17 @@ async fn pair(auth: Arc<AuthState>, request: Request) -> Response {
 
 fn login_form() -> Response {
     let css = include_str!("login.css");
+    let script = include_str!("login.js");
     let style_hash = base64::engine::general_purpose::STANDARD.encode(hash(css));
-    let html = include_str!("login.html").replace("{{CSS}}", css);
+    let script_hash = base64::engine::general_purpose::STANDARD.encode(hash(script));
+    let html = include_str!("login.html")
+        .replace("{{CSS}}", css)
+        .replace("{{SCRIPT}}", script);
     Response::builder()
         .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
         .header(header::CACHE_CONTROL, "no-store")
         .header(header::REFERRER_POLICY, "no-referrer")
-        .header("content-security-policy", format!("default-src 'none'; style-src 'sha256-{style_hash}'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"))
+        .header("content-security-policy", format!("default-src 'none'; style-src 'sha256-{style_hash}'; script-src 'sha256-{script_hash}'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"))
         .body(Body::from(html))
         .unwrap()
 }
