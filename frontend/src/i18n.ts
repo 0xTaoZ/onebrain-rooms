@@ -59,6 +59,16 @@ import zhTeam from '@/locales/zh/team.json';
 import zhTeamTemplates from '@/locales/zh/team-templates.json';
 import zhWorkflow from '@/locales/zh/workflow.json';
 import zhWorkspace from '@/locales/zh/workspace.json';
+import zhTWAgents from '@/locales/zh-TW/agents.json';
+import zhTWBuildStats from '@/locales/zh-TW/build-stats.json';
+import zhTWCommon from '@/locales/zh-TW/common.json';
+import zhTWIssue from '@/locales/zh-TW/issue.json';
+import zhTWSettings from '@/locales/zh-TW/settings.json';
+import zhTWShortcuts from '@/locales/zh-TW/shortcuts.json';
+import zhTWTeam from '@/locales/zh-TW/team.json';
+import zhTWTeamTemplates from '@/locales/zh-TW/team-templates.json';
+import zhTWWorkflow from '@/locales/zh-TW/workflow.json';
+import zhTWWorkspace from '@/locales/zh-TW/workspace.json';
 
 type LocaleDict = Record<string, string>;
 
@@ -89,6 +99,18 @@ export const i18nDict: Record<Locale, LocaleDict> = {
     zhTeamTemplates,
     zhWorkflow,
     zhShortcuts,
+  ),
+  'zh-TW': mergeLocale(
+    zhTWCommon,
+    zhTWWorkspace,
+    zhTWAgents,
+    zhTWBuildStats,
+    zhTWIssue,
+    zhTWSettings,
+    zhTWTeam,
+    zhTWTeamTemplates,
+    zhTWWorkflow,
+    zhTWShortcuts,
   ),
   ja: mergeLocale(
     jaCommon,

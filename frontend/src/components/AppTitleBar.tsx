@@ -23,12 +23,12 @@ export function AppTitleBar({
   trailing?: ReactNode;
 }) {
   const { locale, members } = useWorkspace();
-  const zh = locale === 'zh';
+  const zh = (locale === 'zh' || locale === 'zh-TW');
   const working = members.filter(member => member.status === 'run').length;
   const subtitle = isSession
     ? working > 0
-      ? (zh ? `${members.length} 位成员 · ${working} 位正在工作` : `${members.length} members · ${working} working`)
-      : (zh ? `${members.length} 位成员` : `${members.length} members`)
+      ? (zh ? (locale === 'zh-TW' ? `${members.length} 位成員 · ${working} 位正在工作` : `${members.length} 位成员 · ${working} 位正在工作`) : `${members.length} members · ${working} working`)
+      : (zh ? (locale === 'zh-TW' ? `${members.length} 位成員` : `${members.length} 位成员`) : `${members.length} members`)
     : null;
 
   if (isSession) {
@@ -36,7 +36,7 @@ export function AppTitleBar({
     return (
       <div className="md:hidden">
         <div className="ui-titlebar ui-titlebar-compact" data-tauri-drag-region>
-          <button type="button" className="ui-icon-btn" onClick={onOpenNavigation} aria-label={zh ? '打开导航' : 'Open navigation'}>
+          <button type="button" className="ui-icon-btn" onClick={onOpenNavigation} aria-label={zh ? (locale === 'zh-TW' ? '開啟導覽' : '打开导航') : 'Open navigation'}>
             <Menu size={16} />
           </button>
           {trailing}
@@ -48,7 +48,7 @@ export function AppTitleBar({
   return (
     <header className="ui-titlebar" data-tauri-drag-region>
       <span className="md:hidden">
-        <button type="button" className="ui-icon-btn" onClick={onOpenNavigation} aria-label={zh ? '打开导航' : 'Open navigation'}>
+        <button type="button" className="ui-icon-btn" onClick={onOpenNavigation} aria-label={zh ? (locale === 'zh-TW' ? '開啟導覽' : '打开导航') : 'Open navigation'}>
           <Menu size={16} />
         </button>
       </span>

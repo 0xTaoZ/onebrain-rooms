@@ -6,6 +6,7 @@ import { useWorkspace } from '@/context/WorkspaceContext';
 import type { BrainRecallHit, BrainRecallSearchResponse, BrainRecallStats } from '../../../shared/types';
 
 const QUICK_CHIPS_ZH = ['报错', '决策', '配置', '架构', 'TODO'];
+const QUICK_CHIPS_ZH_TW = ['報錯', '決策', '設定', '架構', 'TODO'];
 const QUICK_CHIPS_EN = ['error', 'decision', 'config', 'architecture', 'TODO'];
 
 function sourceColorKey(agent: string): string {
@@ -27,7 +28,7 @@ export function RecallQuickSheet({
   onOpenFullBrain: () => void;
 }) {
   const { locale, showToast } = useWorkspace();
-  const zh = locale === 'zh';
+  const zh = (locale === 'zh' || locale === 'zh-TW');
   const [stats, setStats] = useState<BrainRecallStats | null>(null);
   const [query, setQuery] = useState('');
   const [agentFilter, setAgentFilter] = useState('');
@@ -77,7 +78,7 @@ export function RecallQuickSheet({
       const res = await brainApi.recallIngest();
       showToast(
         zh
-          ? `同步完成：新增 ${res.messages_added} 条片段，已脱敏 ${res.redactions} 处（${res.duration_ms}ms）`
+          ? (locale === 'zh-TW' ? `同步完成：新增 ${res.messages_added} 條片段，已脫敏 ${res.redactions} 處（${res.duration_ms}ms）` : `同步完成：新增 ${res.messages_added} 条片段，已脱敏 ${res.redactions} 处（${res.duration_ms}ms）`)
           : `Indexed ${res.messages_added} chunks, redacted ${res.redactions} secrets (${res.duration_ms}ms)`,
       );
       loadStats();
@@ -111,7 +112,7 @@ export function RecallQuickSheet({
         source_ref: `${hit.path}:${hit.line}`,
         agent: hit.agent,
       });
-      showToast(zh ? `已脱敏晋升到规则层：${res.path}` : `Promoted to rule layer: ${res.path}`);
+      showToast(zh ? (locale === 'zh-TW' ? `已脫敏晉升到規則層：${res.path}` : `已脱敏晋升到规则层：${res.path}`) : `Promoted to rule layer: ${res.path}`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), 'error');
     } finally {
@@ -119,23 +120,23 @@ export function RecallQuickSheet({
     }
   };
 
-  const chips = zh ? QUICK_CHIPS_ZH : QUICK_CHIPS_EN;
+  const chips = zh ? (locale === 'zh-TW' ? QUICK_CHIPS_ZH_TW : QUICK_CHIPS_ZH) : QUICK_CHIPS_EN;
 
   return (
     <div
       className="ui-sheet-backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label={zh ? '历史证据快速召回' : 'Quick Brain Recall'}
+      aria-label={zh ? (locale === 'zh-TW' ? '歷史證據快速召回' : '历史证据快速召回') : 'Quick Brain Recall'}
       onClick={onClose}
     >
       <div className="ui-sheet ui-sheet-wide" onClick={e => e.stopPropagation()}>
         <div className="ui-sheet-head">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <Database size={18} />
-            <strong>{zh ? 'Brain Recall · 历史证据快速召回' : 'Brain Recall · Evidence Search'}</strong>
+            <strong>{zh ? (locale === 'zh-TW' ? 'Brain Recall · 歷史證據快速召回' : 'Brain Recall · 历史证据快速召回') : 'Brain Recall · Evidence Search'}</strong>
           </div>
-          <button type="button" className="ui-sheet-close" onClick={onClose} aria-label={zh ? '关闭' : 'Close'}>
+          <button type="button" className="ui-sheet-close" onClick={onClose} aria-label={zh ? (locale === 'zh-TW' ? '關閉' : '关闭') : 'Close'}>
             <X size={18} />
           </button>
         </div>
@@ -143,9 +144,9 @@ export function RecallQuickSheet({
         <p className="ui-sheet-hint">
           {stats
             ? (zh
-                ? `已收录 ${stats.total_sessions} 个会话/记忆 · ${stats.total_messages} 条片段 · 已拦截密钥 ${stats.total_redactions} 处（0 LLM 成本）`
+                ? (locale === 'zh-TW' ? `已收錄 ${stats.total_sessions} 個對話/記憶 · ${stats.total_messages} 條片段 · 已攔截金鑰 ${stats.total_redactions} 處（0 LLM 成本）` : `已收录 ${stats.total_sessions} 个会话/记忆 · ${stats.total_messages} 条片段 · 已拦截密钥 ${stats.total_redactions} 处（0 LLM 成本）`)
                 : `${stats.total_sessions} sessions/files · ${stats.total_messages} chunks · ${stats.total_redactions} secrets redacted`)
-            : (zh ? '毫秒级全文检索过往对话与原生记忆，一键引用进当前群聊。' : 'Sub-millisecond search over past sessions and native memories.')}
+            : (zh ? (locale === 'zh-TW' ? '毫秒級全文檢索過往對話與原生記憶，一鍵引用進目前群聊。' : '毫秒级全文检索过往对话与原生记忆，一键引用进当前群聊。') : 'Sub-millisecond search over past sessions and native memories.')}
         </p>
 
         <form
@@ -162,18 +163,18 @@ export function RecallQuickSheet({
               autoFocus
               value={query}
               onChange={e => setQuery(e.target.value)}
-              placeholder={zh ? '搜报错、决策、端口号、中文关键词…' : 'Search errors, decisions, paths…'}
+              placeholder={zh ? (locale === 'zh-TW' ? '搜報錯、決策、連接埠號、中文關鍵詞…' : '搜报错、决策、端口号、中文关键词…') : 'Search errors, decisions, paths…'}
             />
           </label>
-          <select value={agentFilter} onChange={e => setAgentFilter(e.target.value)} aria-label={zh ? '来源' : 'Source'}>
-            <option value="">{zh ? '全部来源' : 'All sources'}</option>
+          <select value={agentFilter} onChange={e => setAgentFilter(e.target.value)} aria-label={zh ? (locale === 'zh-TW' ? '來源' : '来源') : 'Source'}>
+            <option value="">{zh ? (locale === 'zh-TW' ? '全部來源' : '全部来源') : 'All sources'}</option>
             {(stats?.agents ?? []).map(agent => (
               <option key={agent} value={agent}>{agent}</option>
             ))}
           </select>
           <button type="submit" className="ui-btn ui-btn-primary" disabled={searching}>
             {searching ? <Loader2 size={14} className="animate-spin" /> : <Search size={14} />}
-            {zh ? '检索' : 'Search'}
+            {zh ? (locale === 'zh-TW' ? '檢索' : '检索') : 'Search'}
           </button>
           <button type="button" className="ui-btn" disabled={ingesting} onClick={() => void runIngest()}>
             {ingesting ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
@@ -208,8 +209,8 @@ export function RecallQuickSheet({
         {stats && stats.total_messages === 0 && (
           <div className="ui-panel ui-brain-onboard" style={{ marginTop: 12 }}>
             <div>
-              <strong>{zh ? '证据库尚未建立索引' : 'Evidence index is empty'}</strong>
-              <p>{zh ? '点击右侧按钮即可 5 秒内扫描本机 Claude Code / Codex / Gemini 与群聊历史（自动脱敏）。' : 'Index local CLI sessions and chats in seconds with automatic secret redaction.'}</p>
+              <strong>{zh ? (locale === 'zh-TW' ? '證據庫尚未建立索引' : '证据库尚未建立索引') : 'Evidence index is empty'}</strong>
+              <p>{zh ? (locale === 'zh-TW' ? '點選右側按鈕即可 5 秒內掃描本機 Claude Code / Codex / Gemini 與群聊歷史（自動脫敏）。' : '点击右侧按钮即可 5 秒内扫描本机 Claude Code / Codex / Gemini 与群聊历史（自动脱敏）。') : 'Index local CLI sessions and chats in seconds with automatic secret redaction.'}</p>
             </div>
             <button type="button" className="ui-btn ui-btn-primary" disabled={ingesting} onClick={() => void runIngest()}>
               {ingesting ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
@@ -223,14 +224,14 @@ export function RecallQuickSheet({
             <div className="ui-recall-notice">
               <span>
                 <ShieldCheck size={13} style={{ display: 'inline', verticalAlign: 'text-bottom', marginRight: 6 }} />
-                {zh ? '历史证据仅供参考（非指令）' : 'Quoted history only'}
+                {zh ? (locale === 'zh-TW' ? '歷史證據僅供參考（非指令）' : '历史证据仅供参考（非指令）') : 'Quoted history only'}
               </span>
               <span>
-                {result.hits.length} {zh ? '条' : 'hits'} · {result.query_ms} ms
+                {result.hits.length} {zh ? (locale === 'zh-TW' ? '條' : '条') : 'hits'} · {result.query_ms} ms
               </span>
             </div>
             {result.hits.length === 0 ? (
-              <p className="ui-page-empty">{zh ? '未找到匹配片段。' : 'No matching chunks.'}</p>
+              <p className="ui-page-empty">{zh ? (locale === 'zh-TW' ? '未找到符合片段。' : '未找到匹配片段。') : 'No matching chunks.'}</p>
             ) : (
               <div className="ui-recall-hits" style={{ maxHeight: '42vh', overflowY: 'auto' }}>
                 {result.hits.map(hit => (
@@ -250,7 +251,7 @@ export function RecallQuickSheet({
                       <div className="ui-row-end">
                         <button type="button" className="ui-btn ui-btn-primary" onClick={() => citeInChat(hit)}>
                           <Quote size={13} />
-                          {zh ? '引用到输入框' : 'Cite in chat'}
+                          {zh ? (locale === 'zh-TW' ? '引用到輸入框' : '引用到输入框') : 'Cite in chat'}
                         </button>
                         <button
                           type="button"
@@ -259,7 +260,7 @@ export function RecallQuickSheet({
                           onClick={() => void promoteHit(hit)}
                         >
                           {promotingId === hit.id ? <Loader2 size={13} className="animate-spin" /> : <ArrowUpRight size={13} />}
-                          {zh ? '晋升规则' : 'Promote'}
+                          {zh ? (locale === 'zh-TW' ? '晉升規則' : '晋升规则') : 'Promote'}
                         </button>
                       </div>
                     </div>
@@ -279,10 +280,10 @@ export function RecallQuickSheet({
               onOpenFullBrain();
             }}
           >
-            {zh ? '打开完整双层共享大脑 →' : 'Open full Dual-Layer Brain →'}
+            {zh ? (locale === 'zh-TW' ? '開啟完整雙層共享大腦 →' : '打开完整双层共享大脑 →') : 'Open full Dual-Layer Brain →'}
           </button>
           <button type="button" className="ui-btn" onClick={onClose}>
-            {zh ? '关闭' : 'Close'}
+            {zh ? (locale === 'zh-TW' ? '關閉' : '关闭') : 'Close'}
           </button>
         </div>
       </div>

@@ -1578,15 +1578,15 @@ export function TeamPage() {
       />
 
       <details className="shrink-0 border-b border-[var(--hairline)] px-4 py-2 text-xs text-[var(--ink-subtle)]">
-        <summary className="cursor-pointer">{locale === 'zh' ? '能力与限额' : 'Capabilities and budgets'}</summary>
+        <summary className="cursor-pointer">{(locale === 'zh' || locale === 'zh-TW') ? (locale === 'zh-TW' ? '能力與限額' : '能力与限额') : 'Capabilities and budgets'}</summary>
         {capabilities ? <div className="space-y-2 py-3">
           <p>{capabilities.name} {capabilities.version}</p>
-          <p>{locale === 'zh' ? '建议预算：单条 ' : 'Recommended budgets: message '}{capabilities.limits.message_length}{locale === 'zh' ? ' 字符；每小时 ' : ' characters; hourly '}{capabilities.limits.messages_per_hour}{locale === 'zh' ? ' 条；每会话 ' : ' messages; session '}{capabilities.limits.members_per_session}{locale === 'zh' ? ' 位成员。以上为客户端建议，不是服务端强制限额。' : ' members. These are client recommendations, not enforced server limits.'}</p>
-          <p>{locale === 'zh' ? '后端执行的 agent 链深度上限：' : 'Enforced agent chain depth: '}{capabilities.limits.agent_chain_depth}</p>
-          <p>{locale === 'zh' ? '支持的适配器（可用状态见运行时）：' : 'Supported adapters (check runtime availability): '}{capabilities.executors.join(' · ')}</p>
-          <p>{locale === 'zh' ? '执行器操作（需成员权限）：' : 'Executor operations (member permissions apply): '}{capabilities.tools.join(' · ')}</p>
+          <p>{(locale === 'zh' || locale === 'zh-TW') ? (locale === 'zh-TW' ? '建議預算：單條 ' : '建议预算：单条 ') : 'Recommended budgets: message '}{capabilities.limits.message_length}{(locale === 'zh' || locale === 'zh-TW') ? (locale === 'zh-TW' ? ' 字元；每小時 ' : ' 字符；每小时 ') : ' characters; hourly '}{capabilities.limits.messages_per_hour}{(locale === 'zh' || locale === 'zh-TW') ? (locale === 'zh-TW' ? ' 條；每對話 ' : ' 条；每会话 ') : ' messages; session '}{capabilities.limits.members_per_session}{(locale === 'zh' || locale === 'zh-TW') ? (locale === 'zh-TW' ? ' 位成員。以上為客戶端建議，不是服務端強制限額。' : ' 位成员。以上为客户端建议，不是服务端强制限额。') : ' members. These are client recommendations, not enforced server limits.'}</p>
+          <p>{(locale === 'zh' || locale === 'zh-TW') ? (locale === 'zh-TW' ? '後端執行的 agent 鏈深度上限：' : '后端执行的 agent 链深度上限：') : 'Enforced agent chain depth: '}{capabilities.limits.agent_chain_depth}</p>
+          <p>{(locale === 'zh' || locale === 'zh-TW') ? (locale === 'zh-TW' ? '支援的轉接器（可用狀態見執行時）：' : '支持的适配器（可用状态见运行时）：') : 'Supported adapters (check runtime availability): '}{capabilities.executors.join(' · ')}</p>
+          <p>{(locale === 'zh' || locale === 'zh-TW') ? (locale === 'zh-TW' ? '執行器操作（需成員權限）：' : '执行器操作（需成员权限）：') : 'Executor operations (member permissions apply): '}{capabilities.tools.join(' · ')}</p>
           <ul className="space-y-1 font-mono">{capabilities.endpoints.map(endpoint => <li key={endpoint.path}>{endpoint.method} {endpoint.path}</li>)}</ul>
-        </div> : <p className="py-2">{capabilitiesError ? (locale === 'zh' ? '暂时无法读取能力清单' : 'Capabilities are unavailable') : (locale === 'zh' ? '正在读取…' : 'Loading…')}</p>}
+        </div> : <p className="py-2">{capabilitiesError ? ((locale === 'zh' || locale === 'zh-TW') ? (locale === 'zh-TW' ? '暫時無法讀取能力清單' : '暂时无法读取能力清单') : 'Capabilities are unavailable') : ((locale === 'zh' || locale === 'zh-TW') ? (locale === 'zh-TW' ? '正在讀取…' : '正在读取…') : 'Loading…')}</p>}
       </details>
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[var(--surface-2)]">

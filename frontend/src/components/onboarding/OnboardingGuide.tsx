@@ -326,6 +326,7 @@ const scenarioFromState = (
 const localeToOnboardingLanguage: Record<Locale, OnboardingLanguage> = {
   en: OnboardingLanguage.en,
   zh: OnboardingLanguage.zh_hans,
+  'zh-TW': OnboardingLanguage.zh_hant,
   ja: OnboardingLanguage.ja,
   ko: OnboardingLanguage.ko,
   fr: OnboardingLanguage.fr,
@@ -348,8 +349,9 @@ const onboardingLanguageToLocale = (
     case OnboardingLanguage.es:
       return 'es';
     case OnboardingLanguage.zh_hans:
-    case OnboardingLanguage.zh_hant:
       return 'zh';
+    case OnboardingLanguage.zh_hant:
+      return 'zh-TW';
     default:
       return fallback;
   }
@@ -1841,6 +1843,7 @@ export function OnboardingGuide({
 
   const renderAppearanceStep = () => {
     const languageOptions: Array<{ id: Locale; label: string }> = [
+      { id: 'zh-TW', label: t('language.zh-TW') },
       { id: 'zh', label: t('language.zh') },
       { id: 'en', label: t('language.en') },
       { id: 'ja', label: t('language.ja') },
