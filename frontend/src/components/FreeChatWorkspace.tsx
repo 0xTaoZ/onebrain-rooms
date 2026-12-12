@@ -15,6 +15,7 @@ import React, {
   useLayoutEffect,
 } from "react";
 import { useWorkspace } from "@/context/WorkspaceContext";
+import { hideRecoveredRetryNotices } from "@/lib/protocolRetryNotices";
 import { useAppScale } from "@/context/AppScaleContext";
 import {
   Plus,
@@ -270,7 +271,7 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
   const mainAgentHandle =
     mainAgentName ?? sidebarMembers[0]?.name ?? "@agent";
   const normalizedMainAgentHandle = normalizeMentionHandle(mainAgentHandle);
-  const displayedMessages = selectedSidebarMember
+  const memberFilteredMessages = selectedSidebarMember
     ? messages.filter((message) => {
         if (!message.isUser) {
           return message.sessionAgentId
@@ -295,6 +296,11 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
         );
       })
     : messages;
+  // Retry notices whose retry has already replied are dropped.
+  const displayedMessages = useMemo(
+    () => hideRecoveredRetryNotices(memberFilteredMessages),
+    [memberFilteredMessages],
+  );
   const compareGroupsBySourceId = useMemo(
     () => buildCompareReplyGroups(displayedMessages),
     [displayedMessages],

@@ -116,6 +116,8 @@ export interface Message {
   runId?: string;
   sessionAgentId?: string;
   sourceMessageId?: string;
+  /** "Invalid reply, retrying" notice the runner posts before a protocol retry. */
+  protocolRetryNotice?: boolean;
   i18nKey?: string;
   i18nParams?: Record<string, string | number>;
   workflowCard?: WorkflowCardMessageReference;
