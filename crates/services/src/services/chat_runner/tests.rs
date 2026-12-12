@@ -2707,6 +2707,24 @@ fn parse_agent_protocol_messages_supports_json_list() {
 }
 
 #[test]
+fn parse_agent_protocol_messages_accepts_misnamed_content_fields() {
+    let content = r#"[
+  {"type":"send","to":"user","text":"修好了"},
+  {"type":"record","message":"I1 2bb692e"},
+  {"type":"artifact","files":["src/a.ts"]},
+  {"type":"conclusion","content":"完成","text":"ignored"}
+]"#;
+
+    let messages = ChatRunner::parse_agent_protocol_messages(content).expect("messages");
+    assert_eq!(messages.len(), 4);
+    assert_eq!(messages[0].to.as_deref(), Some("you"));
+    assert_eq!(messages[0].content, "修好了");
+    assert_eq!(messages[1].content, "I1 2bb692e");
+    assert_eq!(messages[2].content, r#"["src/a.ts"]"#);
+    assert_eq!(messages[3].content, "完成");
+}
+
+#[test]
 fn parse_agent_protocol_messages_supports_json_array_with_tool_call_tail() {
     let content = r#"[{"type":"send","to":"you","content":"done"}]</parameter>
 </invoke>

@@ -1482,12 +1482,15 @@ impl ChatRunner {
     pub(crate) fn parse_agent_protocol_messages_from_json(
         json_str: &str,
     ) -> Result<Vec<AgentProtocolMessage>, AgentProtocolError> {
-        let raw: serde_json::Value =
+        let mut raw: serde_json::Value =
             serde_json::from_str(json_str).map_err(Self::invalid_json_error)?;
-        let messages = match &raw {
-            serde_json::Value::Array(_) => {
-                serde_json::from_str::<Vec<AgentProtocolMessage>>(json_str)
-                    .map_err(Self::invalid_json_error)?
+        let messages = match &mut raw {
+            serde_json::Value::Array(items) => {
+                Self::rename_protocol_content_aliases(items);
+                serde_json::from_value::<Vec<AgentProtocolMessage>>(serde_json::Value::Array(
+                    std::mem::take(items),
+                ))
+                .map_err(Self::invalid_json_error)?
             }
             _ => {
                 return Err(AgentProtocolError {
@@ -1502,6 +1505,24 @@ impl ChatRunner {
         };
 
         Self::validate_agent_protocol_messages(messages)
+    }
+
+    /// Agents sometimes name the body `text`, `message` or `body`, or an
+    /// artifact's paths `files`. When an item has no `content`, take the
+    /// first of those as its content instead of dropping the whole reply.
+    fn rename_protocol_content_aliases(items: &mut [serde_json::Value]) {
+        const ALIASES: &[&str] = &["text", "message", "body", "files", "paths"];
+        for item in items {
+            let Some(object) = item.as_object_mut() else {
+                continue;
+            };
+            if object.contains_key("content") {
+                continue;
+            }
+            if let Some(value) = ALIASES.iter().find_map(|key| object.remove(*key)) {
+                object.insert("content".to_string(), value);
+            }
+        }
     }
 
     pub(super) fn extract_relaxed_json_from_content(content: &str) -> Option<String> {
