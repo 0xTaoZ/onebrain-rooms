@@ -491,5 +491,8 @@
   "message.forwardTo": "To @{name}",
   "chat.round.focus": "Only this round",
   "chat.round.banner": "Only this round · {count} messages",
-  "chat.round.exit": "Show all"
+  "chat.round.exit": "Show all",
+  "message.saveToBrain": "Save to Team brain",
+  "message.savedToBrainShort": "Saved to Team brain",
+  "message.savedToBrain": "Saved to Team brain: {path}"
 }

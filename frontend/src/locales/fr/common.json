@@ -491,5 +491,8 @@
   "message.forwardTo": "À @{name}",
   "chat.round.focus": "Seulement ce tour",
   "chat.round.banner": "Seulement ce tour · {count} messages",
-  "chat.round.exit": "Tout afficher"
+  "chat.round.exit": "Tout afficher",
+  "message.saveToBrain": "Enregistrer dans la mémoire d’équipe",
+  "message.savedToBrainShort": "Enregistré dans la mémoire d’équipe",
+  "message.savedToBrain": "Enregistré dans la mémoire d’équipe : {path}"
 }

@@ -386,6 +386,44 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
     },
     [locale, showToast],
   );
+  // "Save to Team brain" for any reply: kept as a decision entry with the
+  // question it answered. The member's name is in the title so replies of
+  // several members to one question get their own entries.
+  const [savingToBrainId, setSavingToBrainId] = useState<string | null>(null);
+  const [savedToBrainIds, setSavedToBrainIds] = useState<Set<string>>(
+    () => new Set(),
+  );
+  const handleSaveReplyToBrain = useCallback(
+    async (reply: Message) => {
+      const question =
+        messages.find((message) => message.id === reply.sourceMessageId)
+          ?.text ?? "";
+      const name = displayChatSenderName(reply.sender);
+      const words = (question || reply.replyText || reply.text)
+        .trim()
+        .split(/\s+/)
+        .slice(0, 8)
+        .join(" ");
+      setSavingToBrainId(reply.id);
+      try {
+        const res = await brainApi.adoptDecision({
+          title: `${words} (${name})`,
+          winner_agent: reply.sender,
+          winner_model: reply.model ?? null,
+          question,
+          answer: reply.replyText ?? reply.text,
+          alternatives: [],
+        });
+        setSavedToBrainIds((prev) => new Set(prev).add(reply.id));
+        showToast(t("message.savedToBrain", { path: res.path }));
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : String(err), "error");
+      } finally {
+        setSavingToBrainId(null);
+      }
+    },
+    [messages, showToast, t],
+  );
   const workflowCardMessageIds = useMemo(
     () =>
       messages
@@ -2268,6 +2306,31 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
                           </div>
                         )}
                       </div>
+                    )}
+                    {!msg.isAgentRunning && sessionsAsync.source === "api" && (
+                      <button
+                        type="button"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          if (!savedToBrainIds.has(msg.id)) {
+                            void handleSaveReplyToBrain(msg);
+                          }
+                        }}
+                        disabled={savingToBrainId === msg.id}
+                        className="flex h-6 w-6 items-center justify-center rounded-sm text-[var(--ink-tertiary)] transition hover:bg-[var(--surface-2)] hover:text-[var(--ink-subtle)] disabled:opacity-50"
+                        title={t(
+                          savedToBrainIds.has(msg.id)
+                            ? "message.savedToBrainShort"
+                            : "message.saveToBrain",
+                        )}
+                        aria-label={t("message.saveToBrain")}
+                      >
+                        {savedToBrainIds.has(msg.id) ? (
+                          <Check className="h-3 w-3 text-[var(--success)]" />
+                        ) : (
+                          <Brain className="h-3 w-3" />
+                        )}
+                      </button>
                     )}
                     {!msg.isAgentRunning &&
                       msg.runId &&

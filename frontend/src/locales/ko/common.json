@@ -491,5 +491,8 @@
   "message.forwardTo": "@{name}에게 전달",
   "chat.round.focus": "이번 라운드만 보기",
   "chat.round.banner": "이번 라운드만 · {count}개",
-  "chat.round.exit": "모두 보기"
+  "chat.round.exit": "모두 보기",
+  "message.saveToBrain": "팀 브레인에 저장",
+  "message.savedToBrainShort": "팀 브레인에 저장됨",
+  "message.savedToBrain": "팀 브레인에 저장했습니다: {path}"
 }

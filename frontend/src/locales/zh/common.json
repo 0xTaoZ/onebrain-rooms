@@ -491,5 +491,8 @@
   "message.forwardTo": "交给 @{name}",
   "chat.round.focus": "只看这一轮",
   "chat.round.banner": "只看这一轮 · {count} 条消息",
-  "chat.round.exit": "显示全部"
+  "chat.round.exit": "显示全部",
+  "message.saveToBrain": "收录到共享大脑",
+  "message.savedToBrainShort": "已收录到共享大脑",
+  "message.savedToBrain": "已收录到共享大脑：{path}"
 }

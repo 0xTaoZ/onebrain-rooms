@@ -491,5 +491,8 @@
   "message.forwardTo": "@{name} に渡す",
   "chat.round.focus": "このラウンドだけ表示",
   "chat.round.banner": "このラウンドだけ · {count} 件",
-  "chat.round.exit": "すべて表示"
+  "chat.round.exit": "すべて表示",
+  "message.saveToBrain": "チームの記憶に保存",
+  "message.savedToBrainShort": "チームの記憶に保存済み",
+  "message.savedToBrain": "チームの記憶に保存しました：{path}"
 }
