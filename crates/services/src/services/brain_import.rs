@@ -1403,8 +1403,20 @@ mod tests {
         assert_ne!(second.path, first.path);
         assert_ne!(third.path, second.path);
         assert_ne!(third.path, first.path);
-        assert!(brain::read(&brain_dir, &first.path).unwrap().contains("先打包"));
-        assert!(brain::read(&brain_dir, &second.path).unwrap().contains("用 PingFang"));
-        assert!(brain::read(&brain_dir, &third.path).unwrap().contains("第三個答案"));
+        assert!(
+            brain::read(&brain_dir, &first.path)
+                .unwrap()
+                .contains("先打包")
+        );
+        assert!(
+            brain::read(&brain_dir, &second.path)
+                .unwrap()
+                .contains("用 PingFang")
+        );
+        assert!(
+            brain::read(&brain_dir, &third.path)
+                .unwrap()
+                .contains("第三個答案")
+        );
     }
 }
