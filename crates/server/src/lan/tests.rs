@@ -596,6 +596,12 @@ async fn login_page_allows_only_its_own_pairing_script() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
+    // "no-referrer" makes browsers send `Origin: null` on the form post,
+    // which the same-origin check then refuses.
+    assert_eq!(
+        response.headers().get(header::REFERRER_POLICY).unwrap(),
+        "same-origin"
+    );
     let csp = response
         .headers()
         .get("content-security-policy")

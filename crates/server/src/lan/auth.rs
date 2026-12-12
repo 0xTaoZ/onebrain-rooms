@@ -113,7 +113,7 @@ pub(super) async fn gate(
         .insert(header::CACHE_CONTROL, "no-store".parse().unwrap());
     response
         .headers_mut()
-        .insert(header::REFERRER_POLICY, "no-referrer".parse().unwrap());
+        .insert(header::REFERRER_POLICY, "same-origin".parse().unwrap());
     response
 }
 
@@ -230,7 +230,7 @@ fn login_form() -> Response {
     Response::builder()
         .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
         .header(header::CACHE_CONTROL, "no-store")
-        .header(header::REFERRER_POLICY, "no-referrer")
+        .header(header::REFERRER_POLICY, "same-origin")
         .header("content-security-policy", format!("default-src 'none'; style-src 'sha256-{style_hash}'; script-src 'sha256-{script_hash}'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"))
         .body(Body::from(html))
         .unwrap()
