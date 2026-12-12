@@ -337,6 +337,8 @@ struct ContinuationContext {
     latest_message_id: Option<Uuid>,
     /// Team handoffs for a member new to this session, in place of the history read.
     handoff: Option<String>,
+    /// The input belongs to an independent round; the prompt says so.
+    independent: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

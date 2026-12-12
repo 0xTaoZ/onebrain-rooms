@@ -163,7 +163,10 @@ impl HandoffBrief {
 
 impl ChatRunner {
     /// Shared records written by members through the `record` protocol item.
-    async fn read_shared_records(session_id: Uuid) -> Vec<(String, String)> {
+    async fn read_shared_records(
+        session_id: Uuid,
+        blind: Option<&super::blind_review::BlindReviewScope>,
+    ) -> Vec<(String, String)> {
         let path = Self::session_shared_blackboard_path(session_id);
         let Ok(text) = fs::read_to_string(&path).await else {
             return Vec::new();
@@ -171,6 +174,7 @@ impl ChatRunner {
         text.lines()
             .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
             .filter(|entry| entry.get("message_type").and_then(|v| v.as_str()) == Some("record"))
+            .filter(|entry| !blind.is_some_and(|blind| blind.hides_record(entry)))
             .filter_map(|entry| {
                 Some((
                     entry.get("owner")?.as_str()?.to_string(),
@@ -186,15 +190,19 @@ impl ChatRunner {
         source_message: &ChatMessage,
         members: &[(Uuid, String)],
         exclude: Uuid,
+        blind: Option<&super::blind_review::BlindReviewScope>,
     ) -> Option<String> {
-        let work_items =
+        let mut work_items =
             ChatWorkItem::find_by_session_id(&self.db.pool, source_message.session_id, None)
                 .await
                 .unwrap_or_else(|err| {
                     tracing::warn!(error = %err, "handoff brief: failed to load work items");
                     Vec::new()
                 });
-        let records = Self::read_shared_records(source_message.session_id).await;
+        if let Some(blind) = blind {
+            work_items.retain(|item| !blind.hides_work_item(item));
+        }
+        let records = Self::read_shared_records(source_message.session_id, blind).await;
         let brief = HandoffBrief::from_session(
             messages,
             source_message.id,

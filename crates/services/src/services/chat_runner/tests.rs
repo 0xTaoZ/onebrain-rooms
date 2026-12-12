@@ -38,9 +38,9 @@ use utils::{log_msg::LogMsg, msg_store::MsgStore};
 use uuid::Uuid;
 
 use super::{
-    AGENT_PROTOCOL_MESSAGE_KEYS, AgentProtocolError, AgentProtocolMessage, AgentProtocolMessageType,
-    ChatProtocolNoticeCode, ChatRunner,
-    ChatRunnerError, ChatStreamEvent, ContinuationContext, ContinuationMessage, LifecycleEvent,
+    AGENT_PROTOCOL_MESSAGE_KEYS, AgentProtocolError, AgentProtocolMessage,
+    AgentProtocolMessageType, ChatProtocolNoticeCode, ChatRunner, ChatRunnerError, ChatStreamEvent,
+    ContinuationContext, ContinuationMessage, LifecycleEvent,
     MARKDOWN_PROTOCOL_OUTPUT_EXAMPLE_JSON, MAX_PROTOCOL_PARSE_RETRIES, PROTOCOL_OUTPUT_SCHEMA_JSON,
     RUNS_MAX_TOTAL_BYTES_PER_WORKSPACE, RUNS_PRUNE_TARGET_BYTES_PER_WORKSPACE,
     ResolvedPromptLanguage, RunCompletionStatus, TokenUsageInfo,
@@ -1029,7 +1029,14 @@ async fn the_send_path_routes_unmentioned_messages_and_expands_everyone() {
     let second = insert_test_session_agent(&db, session_id, second_agent.id).await;
 
     let (resolved, missing) = runner
-        .resolve_message_deliveries(&session, ChatSenderType::User, None, &[], &json!({}), "second, please handle this")
+        .resolve_message_deliveries(
+            &session,
+            ChatSenderType::User,
+            None,
+            &[],
+            &json!({}),
+            "second, please handle this",
+        )
         .await
         .expect("resolve deliveries");
     assert!(missing.is_empty());
@@ -1037,11 +1044,24 @@ async fn the_send_path_routes_unmentioned_messages_and_expands_everyone() {
     assert_eq!(resolved[0].member.session_agent_id, second.id);
 
     let (resolved, missing) = runner
-        .resolve_message_deliveries(&session, ChatSenderType::User, None, &["所有人".to_string()], &json!({}), "@所有人 看看这个方案")
+        .resolve_message_deliveries(
+            &session,
+            ChatSenderType::User,
+            None,
+            &["所有人".to_string()],
+            &json!({}),
+            "@所有人 看看这个方案",
+        )
         .await
         .expect("resolve deliveries");
-    assert!(missing.is_empty(), "the everyone handle is not a missing member");
-    let mut ids: Vec<Uuid> = resolved.iter().map(|delivery| delivery.member.session_agent_id).collect();
+    assert!(
+        missing.is_empty(),
+        "the everyone handle is not a missing member"
+    );
+    let mut ids: Vec<Uuid> = resolved
+        .iter()
+        .map(|delivery| delivery.member.session_agent_id)
+        .collect();
     ids.sort();
     let mut expected = vec![first.id, second.id];
     expected.sort();
@@ -6130,6 +6150,7 @@ fn resumed_prompt_skips_unchanged_role_and_lists_new_messages() {
         omitted_messages: 0,
         latest_message_id: Some(message.id),
         handoff: None,
+        independent: false,
     };
     let prompt = ChatRunner::build_exact_markdown_prompt(
         &agent,
@@ -6167,6 +6188,26 @@ fn resumed_prompt_skips_unchanged_role_and_lists_new_messages() {
     assert!(fresh.contains("SECRET ROLE TEXT"));
     assert!(fresh.contains("TEAM RULES"));
     assert!(!fresh.contains("## New Since Your Last Turn"));
+    assert!(!fresh.contains("mode: independent"));
+
+    let independent = ChatRunner::build_exact_markdown_prompt(
+        &agent,
+        &message,
+        Path::new("/workspace/.openteams/context/demo"),
+        Path::new("/workspace"),
+        &[],
+        None,
+        None,
+        &[],
+        language,
+        Some("TEAM RULES"),
+        false,
+        &ContinuationContext {
+            independent: true,
+            ..ContinuationContext::default()
+        },
+    );
+    assert!(independent.contains("- mode: independent."));
 }
 
 #[tokio::test]
@@ -6400,6 +6441,7 @@ Ask the user before any destructive action, dependency change or network access.
                     omitted_messages,
                     latest_message_id: Some(request.id),
                     handoff: None,
+                    independent: false,
                 }
             }
             // First run of this member: full prompt plus the team handoffs instead of the history read.
@@ -6568,7 +6610,10 @@ async fn quota_failover_learns_limit_and_picks_healthy_fallback_from_db() {
         .iter()
         .find(|q| q.scope_key == "KIMI_CODE::kimi-k2")
         .expect("learned + cooldown quota should be emitted");
-    assert_eq!(kimi_quota.source, crate::services::quota::QuotaSource::Learned);
+    assert_eq!(
+        kimi_quota.source,
+        crate::services::quota::QuotaSource::Learned
+    );
     assert!(kimi_quota.limit_reached);
     assert!(kimi_quota.cooldown_until.is_some());
 
@@ -6723,7 +6768,11 @@ fn parse_agent_protocol_messages_ignores_a_fence_quoted_in_content() {
         messages[0].message_type,
         AgentProtocolMessageType::Send
     ));
-    assert!(messages[0].content.contains(r#"[{"type": "record", "content": "x"}]"#));
+    assert!(
+        messages[0]
+            .content
+            .contains(r#"[{"type": "record", "content": "x"}]"#)
+    );
 }
 
 #[test]
@@ -6747,4 +6796,153 @@ fn agent_protocol_message_keys_match_the_struct() {
     keys.sort_unstable();
     expected.sort_unstable();
     assert_eq!(keys, expected);
+}
+
+#[tokio::test]
+async fn independent_round_snapshots_hide_other_members_work_on_every_entry_path() {
+    use chrono::Duration;
+
+    let db = setup_chat_runner_db().await;
+    let runner = ChatRunner::new(db.clone());
+    let session_id = Uuid::new_v4();
+    insert_test_chat_session(&db, session_id).await;
+    let workspace = tempfile::tempdir().unwrap();
+    let workspace_path = workspace.path().to_str().unwrap();
+    let me = Uuid::new_v4();
+    let other = Uuid::new_v4();
+    let t0 = chrono::Utc::now() - Duration::minutes(10);
+
+    let insert = |id: Uuid,
+                  sender: &'static str,
+                  content: &'static str,
+                  meta: serde_json::Value,
+                  at| {
+        let pool = db.pool.clone();
+        async move {
+            sqlx::query(
+                "INSERT INTO chat_messages (id, session_id, sender_type, content, meta, created_at) \
+                 VALUES (?, ?, ?, ?, ?, ?)",
+            )
+            .bind(id)
+            .bind(session_id)
+            .bind(sender)
+            .bind(content)
+            .bind(meta.to_string())
+            .bind::<chrono::DateTime<chrono::Utc>>(at)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+    };
+    let earlier = Uuid::new_v4();
+    let source = Uuid::new_v4();
+    insert(
+        earlier,
+        "user",
+        "earlier question",
+        serde_json::json!({}),
+        t0,
+    )
+    .await;
+    insert(
+        Uuid::new_v4(),
+        "agent",
+        "OLD CONCLUSION",
+        serde_json::json!({"session_agent_id": other, "source_message_id": earlier}),
+        t0 + Duration::minutes(1),
+    )
+    .await;
+    insert(
+        source,
+        "user",
+        "review this",
+        serde_json::json!({"independent": true}),
+        t0 + Duration::minutes(2),
+    )
+    .await;
+    insert(
+        Uuid::new_v4(),
+        "agent",
+        "THEIR NEW ANSWER",
+        serde_json::json!({"session_agent_id": other, "source_message_id": source}),
+        t0 + Duration::minutes(3),
+    )
+    .await;
+    let notice = Uuid::new_v4();
+    insert(
+        notice,
+        "system",
+        "switched model",
+        serde_json::json!({"quota_failover": {"original_message_id": source}}),
+        t0 + Duration::minutes(4),
+    )
+    .await;
+
+    let blackboard = ChatRunner::session_shared_blackboard_path(session_id);
+    tokio::fs::create_dir_all(blackboard.parent().unwrap())
+        .await
+        .unwrap();
+    let record = |content: &str, at: chrono::DateTime<chrono::Utc>| {
+        serde_json::json!({
+            "session_agent_id": other,
+            "message_type": "record",
+            "owner": "other",
+            "content": content,
+            "created_at": at.to_rfc3339(),
+        })
+        .to_string()
+    };
+    tokio::fs::write(
+        &blackboard,
+        format!(
+            "{}\n{}\n",
+            record("OLD RECORD", t0 + Duration::minutes(1)),
+            record("THEIR NEW RECORD", t0 + Duration::minutes(3)),
+        ),
+    )
+    .await
+    .unwrap();
+
+    let messages = ChatMessage::find_by_session_id(&db.pool, session_id, None)
+        .await
+        .unwrap();
+    let by_id = |id: Uuid| messages.iter().find(|m| m.id == id).unwrap().clone();
+    let mut retry = by_id(source);
+    retry.sender_type = ChatSenderType::System;
+    retry.meta = sqlx::types::Json(serde_json::json!({"protocol_retry": {"attempt": 1}}));
+    let mut failover = by_id(notice);
+    failover.content = "review this".to_string();
+
+    for (label, input) in [
+        ("first run", by_id(source)),
+        ("retry", retry),
+        ("failover", failover),
+    ] {
+        let scope = super::blind_review::blind_review_scope(&messages, &input, me)
+            .unwrap_or_else(|| panic!("{label}: independent"));
+        let snapshot = runner
+            .build_context_snapshot(session_id, workspace_path, Some(&scope))
+            .await
+            .unwrap();
+        let history = tokio::fs::read_to_string(&snapshot.workspace_path)
+            .await
+            .unwrap();
+        assert!(history.contains("OLD CONCLUSION"), "{label}");
+        assert!(!history.contains("THEIR NEW ANSWER"), "{label}");
+        let shared = tokio::fs::read_to_string(
+            snapshot
+                .workspace_path
+                .parent()
+                .unwrap()
+                .join(super::SHARED_BLACKBOARD_FILE_NAME),
+        )
+        .await
+        .unwrap();
+        assert!(shared.contains("OLD RECORD"), "{label}");
+        assert!(!shared.contains("THEIR NEW RECORD"), "{label}");
+    }
+
+    // An ordinary message sees everything.
+    assert!(super::blind_review::blind_review_scope(&messages, &by_id(earlier), me).is_none());
+    let _ = tokio::fs::remove_dir_all(blackboard.parent().unwrap().parent().unwrap()).await;
 }

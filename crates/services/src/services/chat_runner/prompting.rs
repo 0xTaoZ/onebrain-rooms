@@ -561,8 +561,15 @@ impl ChatRunner {
             crate::services::chat::build_full_context(&self.db.pool, session_id).await?;
         let mut jsonl = full_context.jsonl;
         if let Some(blind) = blind {
-            jsonl =
-                super::blind_review::filter_jsonl(&jsonl, "message_id", &blind.hidden_message_ids);
+            // Read the messages after the history, so every line in it is
+            // among them and can be judged.
+            let hidden = ChatMessage::find_by_session_id(&self.db.pool, session_id, None)
+                .await?
+                .into_iter()
+                .filter(|message| blind.hides_message(message))
+                .map(|message| message.id)
+                .collect();
+            jsonl = super::blind_review::BlindReviewScope::filter_history_jsonl(&jsonl, &hidden);
         }
         // Each run reads its own snapshot; background jobs and later runs cannot
         // replace the file after its path has been injected into this run's prompt.
@@ -573,15 +580,11 @@ impl ChatRunner {
         let context_path = snapshot_dir.join("messages.jsonl");
         fs::write(&context_path, jsonl.as_bytes()).await?;
         Self::sync_protocol_context_files(session_id, &snapshot_dir).await?;
-        if let Some(blind) = blind
-            && !blind.hidden_run_ids.is_empty()
-        {
+        if let Some(blind) = blind {
             for name in [SHARED_BLACKBOARD_FILE_NAME, WORK_RECORDS_FILE_NAME] {
                 let path = snapshot_dir.join(name);
                 let contents = fs::read_to_string(&path).await.unwrap_or_default();
-                let filtered =
-                    super::blind_review::filter_jsonl(&contents, "run_id", &blind.hidden_run_ids);
-                fs::write(&path, filtered).await?;
+                fs::write(&path, blind.filter_records_jsonl(&contents)).await?;
             }
         }
         tracing::info!(
@@ -1154,7 +1157,7 @@ impl ChatRunner {
             markdown.push('\n');
         }
         markdown.push_str("```\n");
-        if super::blind_review::is_independent_message(message) {
+        if continuation.independent {
             markdown.push_str(
                 "- mode: independent. The user wants each member's own answer: the other \
                  members' replies to this message are hidden from you. Answer on your own \
@@ -2603,12 +2606,13 @@ impl ChatRunner {
                     return context;
                 }
             };
-        // In an independent round, the other members' answers stay out of
-        // the new-messages list and the handoff brief.
-        if let Some(blind) =
-            super::blind_review::blind_review_scope(&messages, source_message, session_agent.id)
-        {
-            messages.retain(|message| !blind.hidden_message_ids.contains(&message.id));
+        // In an independent round, the other members' work stays out of the
+        // new-messages list and the handoff brief.
+        let blind =
+            super::blind_review::blind_review_scope(&messages, source_message, session_agent.id);
+        if let Some(blind) = &blind {
+            messages.retain(|message| !blind.hides_message(message));
+            context.independent = true;
         }
         context.latest_message_id = messages.last().map(|message| message.id);
 
@@ -2643,7 +2647,13 @@ impl ChatRunner {
         // handoffs instead of reading the whole history file.
         if !context.has_cursor && messages.len() > 1 {
             context.handoff = self
-                .build_handoff_brief(&messages, source_message, members, session_agent.id)
+                .build_handoff_brief(
+                    &messages,
+                    source_message,
+                    members,
+                    session_agent.id,
+                    blind.as_ref(),
+                )
                 .await;
         }
         context
