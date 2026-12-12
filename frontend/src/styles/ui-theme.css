@@ -24,6 +24,8 @@ body[data-mode="paper"] {
   --ink-muted: #00000085;
   --ink-subtle: #000000b3;
   --ink-tertiary: #00000099;
+  /* Agent reply text: darker than secondary text, softer than headings. */
+  --ink-body: #000000d9;
   --primary: #007aff;
   --primary-hover: #0066d6;
   --primary-focus: #007aff;
@@ -34,12 +36,18 @@ body[data-mode="paper"] {
   --mono-border: #0000001a;
   --radius-lg: 12px;
   --radius-xl: 16px;
-  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", "Segoe UI", sans-serif;
   --font-mono: "SF Mono", ui-monospace, Menlo, "JetBrains Mono", monospace;
   color-scheme: light;
   -webkit-font-smoothing: antialiased;
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang TC", "Noto Sans TC", "Microsoft JhengHei", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", "Segoe UI", sans-serif;
 }
+
+/* CJK glyphs follow the UI language (<html lang>, set by the app): Traditional
+   Chinese by default, Simplified, Japanese and Korean when chosen. */
+html:lang(zh-Hans) body[data-mode="paper"] { --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Noto Sans SC", "Microsoft YaHei", "PingFang TC", "Noto Sans TC", "Segoe UI", sans-serif; font-family: var(--font-sans); }
+html:lang(ja) body[data-mode="paper"] { --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Yu Gothic", "Segoe UI", sans-serif; font-family: var(--font-sans); }
+html:lang(ko) body[data-mode="paper"] { --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", "Segoe UI", sans-serif; font-family: var(--font-sans); }
 
 .ui-only { display: none; }
 body[data-mode="paper"] .ui-only { display: block; }

@@ -345,7 +345,7 @@ check(
     errorSummaryCss.includes("column-gap: 10px") &&
     errorDetailCss.includes("padding: 3px 0 0 58px") &&
     taskStatusCss.includes("width: 14px") &&
-    taskRowCss.includes("font-family: 'JetBrains Mono', monospace") &&
+    taskRowCss.includes('font-family: "JetBrains Mono", "SF Mono", ui-monospace') &&
     taskRowCss.includes("font-size: 14px") &&
     taskRowCss.includes("color: var(--ink-muted") &&
     taskLabelCss.includes("font-size: inherit") &&
@@ -567,7 +567,8 @@ check(
 check(
   "composer mention picker opens on @ and captures keyboard selection",
   composerSource.includes("activeMemberPickerIndex") &&
-    composerSource.includes("nextValue[cursor - 1] === '@'") &&
+    composerSource.includes("const query = mentionQueryAt(nextValue, cursor)") &&
+    composerSource.includes("filterMentionMembers(members, query).length > 0") &&
     composerSource.includes("setIsMemberPickerOpen(true)") &&
     composerSource.includes("event.key === 'ArrowDown'") &&
     composerSource.includes("event.key === 'ArrowUp'") &&
