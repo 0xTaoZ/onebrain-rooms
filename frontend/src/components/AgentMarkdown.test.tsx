@@ -16,8 +16,15 @@ const markup = renderToStaticMarkup(<AgentMarkdown content={'用 `brain.rs` 修�
 assert.match(markup, /text-\[var\(--ink-body,var\(--ink\)\)\]/);
 assert.doesNotMatch(markup, /text-\[var\(--ink-muted\)\][^"]*select-text/);
 assert.match(markup, /\[text-autospace:normal\]/);
-// Adjacent full-width punctuation does not stack two half-width gaps.
-assert.match(markup, /\[text-spacing-trim:normal\]/);
+// Adjacent full-width punctuation: the first mark is set half-width, so the
+// pair does not show a whole empty cell; lone marks and code are untouched.
+const punctuation = renderToStaticMarkup(
+  <AgentMarkdown content={'結論（效果最明顯）：可以。用 `a）：b` 試，好」。'} />,
+);
+assert.match(punctuation, /明顯<span class="cjk-halt">）<\/span>：可以。/);
+assert.match(punctuation, /<code[^>]*>a）：b<\/code>/, 'code keeps its text');
+assert.match(punctuation, /試，好<span class="cjk-halt">」<\/span>。/);
+assert.doesNotMatch(punctuation, /text-spacing-trim/);
 const code = markup.match(/<code class="([^"]*)"/)?.[1] ?? '';
 assert.doesNotMatch(code, /\bborder\b/);
 assert.match(code, /font-normal/);

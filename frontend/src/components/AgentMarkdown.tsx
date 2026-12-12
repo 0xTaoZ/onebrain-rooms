@@ -49,6 +49,70 @@ export const extractAgentMarkdownParts = (
   return { mentions, markdown };
 };
 
+/** Full-width punctuation that carries its own half-width of space. */
+const FULL_WIDTH_PUNCTUATION = new Set(
+  Array.from("，。、；：！？）」』】〉》〕］｝（「『【〈《〔［｛"),
+);
+
+interface HastNode {
+  type: string;
+  tagName?: string;
+  value?: string;
+  properties?: Record<string, unknown>;
+  children?: HastNode[];
+}
+
+const haltSpan = (char: string): HastNode => ({
+  type: "element",
+  tagName: "span",
+  properties: { className: ["cjk-halt"] },
+  children: [{ type: "text", value: char }],
+});
+
+/**
+ * Split a text into plain runs and half-width spans: a full-width mark
+ * followed by another, as in ）： or 。」, is set half-width, so the pair
+ * does not show a whole empty cell. Lone marks keep their full width.
+ */
+export const splitAdjacentPunctuation = (text: string): HastNode[] => {
+  const chars = Array.from(text);
+  const out: HastNode[] = [];
+  let run = "";
+  chars.forEach((char, index) => {
+    const next = chars[index + 1];
+    if (
+      next !== undefined &&
+      FULL_WIDTH_PUNCTUATION.has(char) &&
+      FULL_WIDTH_PUNCTUATION.has(next)
+    ) {
+      if (run) out.push({ type: "text", value: run });
+      run = "";
+      out.push(haltSpan(char));
+    } else {
+      run += char;
+    }
+  });
+  if (run) out.push({ type: "text", value: run });
+  return out;
+};
+
+const halveAdjacentPunctuation = (node: HastNode) => {
+  if (!node.children) return;
+  if (node.tagName === "code" || node.tagName === "pre") return;
+  node.children = node.children.flatMap((child) => {
+    if (child.type === "text" && child.value) {
+      return splitAdjacentPunctuation(child.value);
+    }
+    halveAdjacentPunctuation(child);
+    return [child];
+  });
+};
+
+/** Rehype plugin: half-width glyphs for adjacent full-width punctuation. */
+const rehypeAdjacentPunctuation = () => (tree: HastNode) => {
+  halveAdjacentPunctuation(tree);
+};
+
 const isExternalHref = (href: string): boolean =>
   /^[a-zA-Z][a-zA-Z\d+.-]*:/.test(href) && !href.startsWith("file://");
 
@@ -196,7 +260,7 @@ export const AgentMarkdown: React.FC<AgentMarkdownProps> = ({
 
   return (
     <div
-      className="min-w-0 max-w-full break-words leading-relaxed text-[var(--ink-body,var(--ink))] [text-autospace:normal] [text-spacing-trim:normal] select-text"
+      className="min-w-0 max-w-full break-words leading-relaxed text-[var(--ink-body,var(--ink))] [text-autospace:normal] select-text"
       style={markdownStyle}
     >
       {parts.mentions.length > 0 && (
@@ -216,6 +280,7 @@ export const AgentMarkdown: React.FC<AgentMarkdownProps> = ({
         <ReactMarkdown
           components={markdownComponents}
           remarkPlugins={[remarkGfm]}
+          rehypePlugins={[rehypeAdjacentPunctuation]}
         >
           {parts.markdown}
         </ReactMarkdown>
