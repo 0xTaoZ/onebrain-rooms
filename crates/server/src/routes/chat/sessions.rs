@@ -21,7 +21,7 @@ use db::models::{
         ChatSession, ChatSessionStatus, ChatSessionWorktreeMode, CreateChatSession,
         UpdateChatSession,
     },
-    chat_session_agent::{ChatSessionAgent, CreateChatSessionAgent},
+    chat_session_agent::{ChatSessionAgent, ChatSessionAgentState, CreateChatSessionAgent},
     chat_session_worktree::SessionWorktree,
     chat_work_item::{ChatWorkItem, ChatWorkItemType},
     member_execution_config::MemberExecutionConfig,

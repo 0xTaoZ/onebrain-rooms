@@ -383,3 +383,45 @@ pub async fn stop_session_agent(
 
     Ok(ResponseJson(ApiResponse::success(())))
 }
+
+/// Start a member's next run in a fresh CLI session, dropping the resumed
+/// one. The chat history is kept, and the member still reads it from the
+/// session context files; only the runtime's own accumulated context goes.
+/// Refused while the member is running, so a run is never cut off.
+pub async fn reset_session_agent_context(
+    Extension(session): Extension<ChatSession>,
+    State(deployment): State<DeploymentImpl>,
+    axum::extract::Path((_session_id, session_agent_id)): axum::extract::Path<(Uuid, Uuid)>,
+) -> Result<ResponseJson<ApiResponse<()>>, ApiError> {
+    let Some(existing) =
+        ChatSessionAgent::find_by_id(&deployment.db().pool, session_agent_id).await?
+    else {
+        return Err(ApiError::BadRequest(
+            "Chat session agent not found".to_string(),
+        ));
+    };
+
+    if existing.session_id != session.id {
+        return Err(ApiError::Forbidden(
+            "Chat session agent does not belong to this session".to_string(),
+        ));
+    }
+
+    if !matches!(
+        existing.state,
+        ChatSessionAgentState::Idle | ChatSessionAgentState::Dead
+    ) {
+        return Err(ApiError::Conflict(
+            "The member is busy; reset its context after the run ends".to_string(),
+        ));
+    }
+
+    ChatSessionAgent::reset_runtime_state(
+        &deployment.db().pool,
+        session_agent_id,
+        existing.state,
+    )
+    .await?;
+
+    Ok(ResponseJson(ApiResponse::success(())))
+}

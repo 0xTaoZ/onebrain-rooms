@@ -1808,6 +1808,16 @@ export const sessionAgentsApi = {
     );
     await handleApiResponse<void>(r);
   },
+  /** Start the member's next run in a fresh CLI session (history is kept). */
+  resetContext: async (sessionId: string, sessionAgentId: string): Promise<void> => {
+    const r = await makeRequest(
+      `/api/chat/sessions/${encodeURIComponent(sessionId)}/agents/${encodeURIComponent(
+        sessionAgentId,
+      )}/reset-context`,
+      { method: "POST" },
+    );
+    await handleApiResponse<void>(r);
+  },
 };
 
 // -----------------------------------------------------------------------------
