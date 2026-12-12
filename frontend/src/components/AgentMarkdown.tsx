@@ -49,6 +49,34 @@ export const extractAgentMarkdownParts = (
   return { mentions, markdown };
 };
 
+const ZERO_WIDTH_SPACE = "\u200b";
+/** Full-width punctuation, for the emphasis fix below. */
+const CJK_PUNCTUATION_CLASS = "，。、；：！？）」』】〉》〕］｝（「『【〈《〔［｛";
+
+/**
+ * Let `**` and `__` work next to Chinese punctuation. CommonMark does not
+ * close `**他說「好」。**接著` (the closing `**` follows punctuation and is
+ * followed by a letter) nor open `文字**「引號」**` (the opening `**`
+ * follows a letter and is followed by punctuation). A zero-width space
+ * between the mark and the run fixes both; the punctuation rehype pass drops
+ * it again. Code spans and fenced code are left alone.
+ */
+export const cjkFriendlyEmphasis = (markdown: string): string => {
+  if (!/\*\*|__/.test(markdown)) return markdown;
+  const punct = `[${CJK_PUNCTUATION_CLASS}]`;
+  const closer = new RegExp(`(${punct})(\\*\\*|__)(?=[^\\s${CJK_PUNCTUATION_CLASS}*_])`, "gu");
+  const opener = new RegExp(`([^\\s${CJK_PUNCTUATION_CLASS}*_\\\\])(\\*\\*|__)(?=${punct})`, "gu");
+  const fix = (text: string) =>
+    text
+      .replace(closer, `$1${ZERO_WIDTH_SPACE}$2`)
+      .replace(opener, `$1$2${ZERO_WIDTH_SPACE}`);
+  // Fenced blocks and inline code spans pass through unchanged.
+  return markdown
+    .split(/(^```[^\n]*\n[\s\S]*?^```[^\n]*$|`[^`\n]+`)/m)
+    .map((part, index) => (index % 2 === 1 ? part : fix(part)))
+    .join("");
+};
+
 /** Full-width punctuation that carries its own half-width of space. */
 const FULL_WIDTH_PUNCTUATION = new Set(
   Array.from("，。、；：！？）」』】〉》〕］｝（「『【〈《〔［｛"),
@@ -65,13 +93,20 @@ interface HastNode {
 /** Marks whose space is on their right: trimming that side closes a pair. */
 const CLOSING_PUNCTUATION = new Set(Array.from("，。、；：！？）」』】〉》〕］｝"));
 
-const haltSpan = (char: string): HastNode => ({
+/**
+ * A half-width mark. Closing marks are tagged so bold can trim them with
+ * letter-spacing; opening marks too, and `cross` marks a pair split by
+ * markup, as in （**「甲」**）, where the second mark is in another element.
+ */
+const haltSpan = (char: string, cross = false): HastNode => ({
   type: "element",
   tagName: "span",
   properties: {
     className: CLOSING_PUNCTUATION.has(char)
       ? ["cjk-halt", "cjk-halt-close"]
-      : ["cjk-halt"],
+      : cross
+        ? ["cjk-halt", "cjk-halt-open", "cjk-halt-cross"]
+        : ["cjk-halt", "cjk-halt-open"],
   },
   children: [{ type: "text", value: char }],
 });
@@ -99,7 +134,7 @@ export const splitAdjacentPunctuation = (
     ) {
       if (run) out.push({ type: "text", value: run });
       run = "";
-      out.push(haltSpan(char));
+      out.push(haltSpan(char, index + 1 === chars.length));
     } else {
       run += char;
     }
@@ -124,6 +159,11 @@ const halveAdjacentPunctuation = (tree: HastNode) => {
   const link = (node: HastNode) => {
     for (const child of node.children ?? []) {
       if (child.type === "text") {
+        // Drop the zero-width spaces cjkFriendlyEmphasis put beside `**`, so
+        // they neither split a pair nor end up in copied text.
+        if (child.value?.includes(ZERO_WIDTH_SPACE)) {
+          child.value = child.value.split(ZERO_WIDTH_SPACE).join("");
+        }
         if (!child.value) continue;
         if (previous) following.set(previous, Array.from(child.value)[0]);
         previous = child;
@@ -296,7 +336,10 @@ export const AgentMarkdown: React.FC<AgentMarkdownProps> = ({
   content,
   fontSize = 14,
 }) => {
-  const parts = useMemo(() => extractAgentMarkdownParts(content), [content]);
+  const parts = useMemo(() => {
+    const extracted = extractAgentMarkdownParts(content);
+    return { ...extracted, markdown: cjkFriendlyEmphasis(extracted.markdown) };
+  }, [content]);
   const markdownStyle = useMemo<CSSProperties>(
     () => ({ fontSize: `${fontSize}px` }),
     [fontSize],
