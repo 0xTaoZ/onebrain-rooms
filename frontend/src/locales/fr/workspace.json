@@ -439,5 +439,8 @@
   "sidebar.newFolderName": "New Folder",
   "sidebar.renameFolder": "Rename folder",
   "sidebar.renameFolderFailed": "Folder rename failed",
-  "sidebar.saveFolderName": "Save folder name"
+  "sidebar.saveFolderName": "Save folder name",
+  "sidebar.inbox.filter.all": "Tout",
+  "sidebar.inbox.filter.actionable": "À traiter ({count})",
+  "sidebar.inbox.emptyActionable": "Rien ne vous attend"
 }

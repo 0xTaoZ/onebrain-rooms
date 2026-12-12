@@ -9,6 +9,7 @@ import { readFileSync } from "node:fs";
 import {
   InboxNotificationsPopover,
   inboxNotificationLabel,
+  isActionableInboxItem,
 } from "./InboxNotificationsPopover";
 import { InboxItemSeverity, type InboxItem } from "../../../shared/types";
 import type { Session } from "@/types";
@@ -305,6 +306,22 @@ check(
     approvalActionsSource.includes('className="w-full truncate'),
   approvalActionsSource,
 );
+
+check(
+  "a member reply is not something waiting on the user",
+  !isActionableInboxItem({ ...unreadItem, kind: "chat_message" }),
+);
+for (const kind of [
+  "executor_approval",
+  "chat_agent_failed",
+  "workflow_input",
+  "worktree_conflict",
+]) {
+  check(
+    `${kind} waits on the user`,
+    isActionableInboxItem({ ...unreadItem, kind }),
+  );
+}
 
 if (failures > 0) {
   // eslint-disable-next-line no-console

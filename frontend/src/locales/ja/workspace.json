@@ -439,5 +439,8 @@
   "sidebar.newFolderName": "New Folder",
   "sidebar.renameFolder": "Rename folder",
   "sidebar.renameFolderFailed": "Folder rename failed",
-  "sidebar.saveFolderName": "Save folder name"
+  "sidebar.saveFolderName": "Save folder name",
+  "sidebar.inbox.filter.all": "すべて",
+  "sidebar.inbox.filter.actionable": "対応待ち（{count}）",
+  "sidebar.inbox.emptyActionable": "対応待ちの項目はありません"
 }

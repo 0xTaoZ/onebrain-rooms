@@ -439,5 +439,8 @@
   "worktree.merge.useSessionMissing": "File does not exist in session",
   "createSession.isolateWorktree": "Isolate worktree",
   "createSession.worktreeCheckingGit": "Checking Git workspace",
-  "createSession.worktreeRequiresGit": "Requires a Git workspace"
+  "createSession.worktreeRequiresGit": "Requires a Git workspace",
+  "sidebar.inbox.filter.all": "All",
+  "sidebar.inbox.filter.actionable": "Needs me ({count})",
+  "sidebar.inbox.emptyActionable": "Nothing is waiting for you"
 }

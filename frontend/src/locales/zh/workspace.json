@@ -439,5 +439,8 @@
   "worktree.merge.useSessionMissing": "会话侧不存在此文件",
   "createSession.isolateWorktree": "隔离工作区",
   "createSession.worktreeCheckingGit": "正在检查 Git 工作区",
-  "createSession.worktreeRequiresGit": "需要 Git 工作区"
+  "createSession.worktreeRequiresGit": "需要 Git 工作区",
+  "sidebar.inbox.filter.all": "全部",
+  "sidebar.inbox.filter.actionable": "等我处理（{count}）",
+  "sidebar.inbox.emptyActionable": "目前没有等你处理的事项"
 }
