@@ -182,6 +182,11 @@ const sourceMessageIdFromMeta = (
   return typeof sourceMessageId === 'string' ? sourceMessageId : undefined;
 };
 
+const isProtocolRetryNoticeMeta = (meta: JsonValue | undefined): boolean => {
+  const protocol = jsonObject(jsonObject(meta)?.protocol);
+  return protocol?.mode === 'protocol_retry';
+};
+
 const referenceMessageIdFromMeta = (
   meta: JsonValue | undefined,
 ): string | undefined => {
@@ -398,6 +403,7 @@ export const mapMessage = (
     runId: runIdFromMeta(backend.meta),
     sessionAgentId: sessionAgentIdFromMeta(backend.meta),
     sourceMessageId: sourceMessageIdFromMeta(backend.meta),
+    protocolRetryNotice: isProtocolRetryNoticeMeta(backend.meta) || undefined,
     i18nKey: i18n?.key,
     i18nParams: i18n?.params,
     workflowCard: workflowCardType

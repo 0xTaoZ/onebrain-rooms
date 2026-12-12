@@ -18,6 +18,7 @@ import {
   chatClearPoint,
   useChatClearedAt,
 } from "@/context/workspace/chatScreenClear";
+import { hideRecoveredRetryNotices } from "@/lib/protocolRetryNotices";
 import { useAppScale } from "@/context/AppScaleContext";
 import {
   Plus,
@@ -298,13 +299,18 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
         );
       })
     : messages;
-  // "Clear screen" hides what came before without deleting it.
+  // "Clear screen" hides what came before without deleting it. Retry notices
+  // whose retry has already replied are dropped too.
   const [chatClearedAt, setChatClearedAt] = useChatClearedAt(activeSessionId);
   const {
     visible: displayedMessages,
     hiddenCount: hiddenMessageCount,
   } = useMemo(
-    () => applyChatClear(memberFilteredMessages, chatClearedAt),
+    () =>
+      applyChatClear(
+        hideRecoveredRetryNotices(memberFilteredMessages),
+        chatClearedAt,
+      ),
     [memberFilteredMessages, chatClearedAt],
   );
   const toggleChatScreenClear = useCallback(() => {
