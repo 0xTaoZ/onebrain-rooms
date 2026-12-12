@@ -6,6 +6,10 @@ const workspace = readFileSync(
   new URL('./context/WorkspaceContext.tsx', import.meta.url),
   'utf8',
 );
+const workspaceContract = readFileSync(
+  new URL('./context/workspace/workspaceContextContract.ts', import.meta.url),
+  'utf8',
+);
 assert.equal((app.match(/<ShortcutProvider\b/g) ?? []).length, 1);
 assert.ok(app.includes('<WorkspaceProvider>'));
 assert.ok(
@@ -21,7 +25,7 @@ assert.ok(app.includes('translate={t}'));
 assert.ok(app.includes('saveConfigPatch={saveConfigPatch}'));
 assert.ok(app.includes('config={config}'));
 assert.equal(app.includes('if (!config) return <>{children}</>'), false);
-assert.ok(workspace.includes('environment: Environment | null'));
+assert.ok(workspaceContract.includes('environment: Environment | null'));
 assert.ok(workspace.includes('setEnvironment(info.environment)'));
 assert.equal(app.includes("from './locales/en/shortcuts.json'"), false);
 assert.equal(app.includes("platform: 'macos'"), false);
