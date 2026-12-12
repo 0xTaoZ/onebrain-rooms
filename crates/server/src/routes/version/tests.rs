@@ -540,12 +540,4 @@ mod updates_disabled_tests {
         assert_eq!(response.capability.method, UpdateMethod::Unsupported);
         assert!(!response.capability.can_download && !response.capability.can_install);
     }
-
-    #[test]
-    fn the_desktop_updater_is_off() {
-        let config: serde_json::Value =
-            serde_json::from_str(include_str!("../../../../../src-tauri/tauri.conf.json"))
-                .expect("tauri.conf.json parses");
-        assert_eq!(config.pointer("/tauri/updater/active"), Some(&serde_json::json!(false)));
-    }
 }
