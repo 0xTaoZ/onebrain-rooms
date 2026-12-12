@@ -20,14 +20,41 @@ export interface AgentDeltaEvent {
 
 const MAX_RUNS = 16;
 const texts = new Map<string, string>();
+/**
+ * Runs whose stream this connection has seen from the start (their
+ * `agent_run_started` arrived). Deltas of any other run are ignored: after a
+ * reconnect or a session switch the stream resumes mid-reply with no replay,
+ * and stitching the rest onto what came before drops words silently
+ * ("正式回答" shown as "正答"). Those runs fall back to activity lines.
+ */
+const followedRuns = new Set<string>();
 const listeners = new Set<() => void>();
 const notify = () => listeners.forEach((listener) => listener());
 
 export const isAgentDeltaEvent = (event: { type: string }): event is AgentDeltaEvent =>
   event.type === 'agent_delta';
 
+/** A run started on this connection: its deltas can be stitched together. */
+export const followLiveReply = (runId: string) => {
+  followedRuns.add(runId);
+  while (followedRuns.size > MAX_RUNS * 4) {
+    const oldest = followedRuns.values().next().value;
+    if (oldest === undefined) break;
+    followedRuns.delete(oldest);
+  }
+};
+
+/** The stream (re)connected: what was gathered may have gaps, so drop it. */
+export const resetLiveReplies = () => {
+  followedRuns.clear();
+  if (texts.size === 0) return;
+  texts.clear();
+  notify();
+};
+
 export const applyAgentDelta = (event: AgentDeltaEvent) => {
   if (event.stream_type !== 'assistant' || !event.content) return;
+  if (!followedRuns.has(event.run_id)) return;
   const previous = texts.get(event.run_id) ?? '';
   texts.delete(event.run_id);
   texts.set(event.run_id, event.delta ? previous + event.content : event.content);
@@ -40,6 +67,7 @@ export const applyAgentDelta = (event: AgentDeltaEvent) => {
 };
 
 export const clearLiveReply = (runId: string) => {
+  followedRuns.delete(runId);
   if (texts.delete(runId)) notify();
 };
 
@@ -51,14 +79,22 @@ export const getLiveReplyText = (runId: string | undefined) =>
  * newline, or else right after narration (`I'll check.[{"type"...`). A quoted
  * array inside a JSON string has escaped quotes (`[{\"`), so it never matches.
  */
-const PROTOCOL_OPENING = /(?:^|\n)\s*(?:```(?:json)?\s*)?\[\s*(?:\{|$)|\[\s*\{\s*"/;
+const PROTOCOL_OPENING = /(?:^|\n)\s*(?:```(?:json)?\s*)?\[\s*(?:\{|$)|\[\s*\{\s*"/g;
 
-/** The send text so far of a streamed protocol reply; null if it is not one. */
+/**
+ * The send text so far of a streamed protocol reply; null if it is not one.
+ * Narration may quote an example array (`[{"a":1}]`) before the reply, so a
+ * candidate that shows nothing gives way to a later one.
+ */
 export const liveStructuredReplyText = (text: string): string | null => {
-  const match = PROTOCOL_OPENING.exec(text);
-  if (!match) return null;
-  const start = text.indexOf('[', match.index);
-  return streamingStructuredReplyText(text.slice(start));
+  let found: string | null = null;
+  for (const match of text.matchAll(PROTOCOL_OPENING)) {
+    const start = text.indexOf('[', match.index);
+    const reply = streamingStructuredReplyText(text.slice(start));
+    if (reply) return reply;
+    found ??= reply;
+  }
+  return found;
 };
 
 const subscribe = (listener: () => void) => {

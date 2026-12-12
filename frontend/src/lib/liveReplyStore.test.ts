@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import {
   applyAgentDelta,
   clearLiveReply,
+  followLiveReply,
   getLiveReplyText,
   isAgentDeltaEvent,
   liveStructuredReplyText,
+  resetLiveReplies,
   type AgentDeltaEvent,
 } from './liveReplyStore';
 
@@ -21,6 +23,8 @@ const delta = (run: string, content: string, extra: Partial<AgentDeltaEvent> = {
 assert.ok(isAgentDeltaEvent({ type: 'agent_delta' }));
 assert.ok(!isAgentDeltaEvent({ type: 'message_new' }));
 
+followLiveReply('r1');
+followLiveReply('r2');
 // Deltas accumulate per run; thinking is ignored; a replacement resets.
 applyAgentDelta(delta('r1', '[{"type":"send","content":"逐'));
 applyAgentDelta(delta('r1', '字出'));
@@ -43,8 +47,30 @@ assert.equal(liveStructuredReplyText('Just text'), null);
 assert.equal(liveStructuredReplyText('Use [link](x) here'), null);
 assert.equal(liveStructuredReplyText('say \\"[{\\"type\\"'), null);
 
+// A run not seen from its start is not stitched (it may have a gap).
+applyAgentDelta(delta('late', '答'));
+assert.equal(getLiveReplyText('late'), '');
+// After a reconnect, earlier text is dropped and runs are no longer followed,
+// so "正式回答" with "回" missed never shows as "正答".
+followLiveReply('gap');
+applyAgentDelta(delta('gap', '[{"type":"send","content":"正式'));
+resetLiveReplies();
+assert.equal(getLiveReplyText('gap'), '');
+applyAgentDelta(delta('gap', '答'));
+assert.equal(getLiveReplyText('gap'), '');
+
+// A complete example array before the reply does not hide the reply.
+assert.equal(
+  liveStructuredReplyText('範例 [{"a":1}]\n[{"type":"send","content":"正式回答'),
+  '正式回答',
+);
+assert.equal(liveStructuredReplyText('範例 [{"a":1}] 而已'), '');
+
 // Old runs are dropped past the cap.
-for (let i = 0; i < 40; i += 1) applyAgentDelta(delta(`cap${i}`, 'x'));
+for (let i = 0; i < 40; i += 1) {
+  followLiveReply(`cap${i}`);
+  applyAgentDelta(delta(`cap${i}`, 'x'));
+}
 assert.equal(getLiveReplyText('cap0'), '');
 assert.equal(getLiveReplyText('cap39'), 'x');
 
