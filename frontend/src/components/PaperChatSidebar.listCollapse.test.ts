@@ -12,6 +12,8 @@ assert.ok(sidebar.includes('aria-expanded={!listCollapsed}'));
 assert.match(sidebar, /const showChats = \(\) => \{ setListCollapsed\(false\);/);
 assert.match(sidebar, /const showMember = \(id: string\) => \{ setListCollapsed\(false\);/);
 assert.ok(sidebar.includes('className="paper-icon-button paper-list-collapse"'));
+// The workspace button opens a folded list on the workspace, not back on chats.
+assert.ok(sidebar.includes('if (listCollapsed) { setListCollapsed(false); setShowWorkspace(true); } else setShowWorkspace(value => !value);'));
 
 // Only the desktop sidebar narrows to the rail; the drawer keeps its list.
 const css = readFileSync(new URL('../styles/ui-chat.css', import.meta.url), 'utf8');

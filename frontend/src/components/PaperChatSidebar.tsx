@@ -111,7 +111,7 @@ export function PaperChatSidebar({ activePage, workspaceNavigation, onSessionSel
           <button type="button" className="paper-rail-person" aria-pressed={activePage === 'brain'} onClick={() => onNavigate('brain')}>
             <span className="paper-rail-tool"><Brain size={21} /></span><span>{zh ? (locale === 'zh-TW' ? '大腦' : '大脑') : 'Brain'}</span>
           </button>
-          <button type="button" className="paper-rail-person" aria-pressed={navigationVisible} onClick={() => { setListCollapsed(false); setShowWorkspace(value => !value); }}>
+          <button type="button" className="paper-rail-person" aria-pressed={navigationVisible} onClick={() => { if (listCollapsed) { setListCollapsed(false); setShowWorkspace(true); } else setShowWorkspace(value => !value); }}>
             <span className="paper-rail-tool"><FolderKanban size={21} /></span><span>{zh ? (locale === 'zh-TW' ? '工作台' : '工作台') : 'Workspace'}</span>
           </button>
           <button type="button" className="paper-rail-person" onClick={() => onNavigate('providers')}>
