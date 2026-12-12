@@ -57,7 +57,7 @@ assert.match(code, /font-normal/);
 assert.match(code, /\[box-decoration-break:clone\]/);
 
 // Chinese names its script, so CSS can pick Traditional or Simplified glyphs.
-assert.equal(htmlLangForLocale('zh-TW'), 'zh-Hant');
+assert.equal(htmlLangForLocale('zh-TW' as Parameters<typeof htmlLangForLocale>[0]), 'zh-Hant');
 assert.equal(htmlLangForLocale('zh'), 'zh-Hans');
 assert.equal(htmlLangForLocale('ja'), 'ja');
 assert.equal(htmlLangForLocale('en'), 'en');
