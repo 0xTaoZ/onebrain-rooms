@@ -3,8 +3,12 @@ use axum::extract::Query;
 pub async fn check_version(
     Query(query): Query<UpdateCheckQuery>,
 ) -> Result<ResponseJson<CheckApiResponse>, (StatusCode, Json<CheckApiResponse>)> {
-    fetch_latest_version(query)
-        .await
+    let result = if UPDATES_ENABLED {
+        fetch_latest_version(query).await
+    } else {
+        updates_disabled_response(query)
+    };
+    result
         .map(|response| ResponseJson(ApiResponse::success(response)))
         .map_err(|error| {
             let status = if error.code == "invalid_update_context" {
@@ -143,6 +147,33 @@ pub async fn restart_service(
         message: "Service restart scheduled successfully".to_string(),
         state: UpdateOperationState::restart_completed(),
     })))
+}
+
+/// The answer while updates are off: the running version is the latest, and
+/// nothing can be downloaded or installed.
+fn updates_disabled_response(query: UpdateCheckQuery) -> Result<VersionCheckResponse, UpdateErrorInfo> {
+    let platform = validate_update_context(query.platform, query.architecture)?
+        .map_or(UpdatePlatform::Unknown, |context| context.platform);
+    let current_version = normalize_version(APP_VERSION)
+        .map_err(|error| update_error(UpdateErrorStage::Check, "release_check_failed", &error, false))?
+        .to_string();
+    Ok(VersionCheckResponse {
+        latest_version: current_version.clone(),
+        current_version,
+        has_update: false,
+        deploy_mode: "unknown".to_string(),
+        release_url: String::new(),
+        release_notes: None,
+        published_at: None,
+        capability: UpdateCapability {
+            platform,
+            method: UpdateMethod::Unsupported,
+            can_download: false,
+            can_install: false,
+            requires_restart: false,
+            fallback_url: None,
+        },
+    })
 }
 
 async fn fetch_latest_version(query: UpdateCheckQuery) -> Result<VersionCheckResponse, UpdateErrorInfo> {

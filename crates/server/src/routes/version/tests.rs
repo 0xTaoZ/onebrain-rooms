@@ -521,3 +521,31 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod updates_disabled_tests {
+    use super::*;
+
+    #[test]
+    fn disabled_updates_report_the_running_version_without_an_installer() {
+        assert!(!UPDATES_ENABLED, "updates stay off until they point at this fork");
+        let response = updates_disabled_response(UpdateCheckQuery {
+            platform: Some(UpdatePlatform::Macos),
+            architecture: Some(UpdateArchitecture::Aarch64),
+        })
+        .expect("disabled check answers");
+        assert!(!response.has_update);
+        assert_eq!(response.latest_version, response.current_version);
+        assert_eq!(response.capability.platform, UpdatePlatform::Macos);
+        assert_eq!(response.capability.method, UpdateMethod::Unsupported);
+        assert!(!response.capability.can_download && !response.capability.can_install);
+    }
+
+    #[test]
+    fn the_desktop_updater_is_off() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../../src-tauri/tauri.conf.json"))
+                .expect("tauri.conf.json parses");
+        assert_eq!(config.pointer("/tauri/updater/active"), Some(&serde_json::json!(false)));
+    }
+}

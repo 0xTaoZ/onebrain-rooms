@@ -81,7 +81,7 @@
       ]
     },
     "updater": {
-      "active": true,
+      "active": false,
       "dialog": false,
       "endpoints": [
         "https://github.com/0xTaoZ/onebrain-rooms/releases/latest/download/latest.json"
