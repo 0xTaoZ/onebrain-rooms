@@ -616,3 +616,39 @@ async fn login_page_allows_only_its_own_pairing_script() {
     assert!(html.contains(&format!("<script>{script}</script>")));
     assert!(!html.contains("{{SCRIPT}}"));
 }
+
+#[tokio::test]
+async fn paired_devices_cannot_list_or_resume_terminal_conversations() {
+    let (_, app, secret) = fixture();
+    let response = login(&app, &secret).await;
+    let cookie = response
+        .headers()
+        .get(header::SET_COOKIE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(';').next())
+        .unwrap()
+        .to_string();
+    for (method, path) in [
+        (Method::GET, "/api/chat/sessions/1/agents/2/cli-sessions"),
+        (
+            Method::POST,
+            "/api/chat/sessions/1/agents/2/resume-cli-session",
+        ),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(
+                request(
+                    method,
+                    path,
+                    Some(&cookie),
+                    Some("https://192.168.1.2:4433"),
+                )
+                .body(Body::empty())
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{path}");
+    }
+}

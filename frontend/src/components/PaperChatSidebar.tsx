@@ -14,6 +14,7 @@ import { QuotaBars, useRuntimeQuota } from './QuotaBars';
 import { openGroupMemberPicker } from '@/lib/teamNavigation';
 import { copyPlainText } from '@/lib/clipboard';
 import { sessionAgentsApi, type MemberCliSessions } from '@/lib/api';
+import { isLocalDesktopOrigin } from '@/lib/lanApi';
 import { projectDisplayName } from '@/lib/projectDisplay';
 import type { Member, Session, SidebarNavigationTarget } from '@/types';
 
@@ -190,9 +191,6 @@ export function PaperChatSidebar({ activePage, workspaceNavigation, onSessionSel
  * of resuming its long one, so it is faster and lighter. The chat stays; the
  * member reads it again from the session context. Asks for a second click.
  */
-const sameDir = (a: string | null, b: string | null) =>
-  !!a && !!b && a.replace(/\/+$/, '') === b.replace(/\/+$/, '');
-
 /**
  * Continue a conversation started in a terminal: lists the member's CLI's
  * recent conversations (Claude Code or Codex) and points the member at the
@@ -209,7 +207,8 @@ function ResumeCliSessionButton({ sessionId, member, zh, locale, onDone }: {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const tw = locale === 'zh-TW';
-  if (!sessionId) return null;
+  // Only on the Mac itself: a paired phone cannot see terminal conversations.
+  if (!sessionId || !isLocalDesktopOrigin()) return null;
   const running = member.status === 'run';
   const name = member.name.replace(/^@/, '');
   const say = (zhTw: string, zhCn: string, en: string) => (zh ? (tw ? zhTw : zhCn) : en);
@@ -255,10 +254,9 @@ function ResumeCliSessionButton({ sessionId, member, zh, locale, onDone }: {
           ) : list.source === null ? (
             <p>{say('這位成員使用的 CLI 不支援接續。', '这位成员使用的 CLI 不支持接续。', "This member's CLI cannot continue conversations.")}</p>
           ) : list.sessions.length === 0 ? (
-            <p>{say('找不到最近的對話。', '找不到最近的对话。', 'No recent conversations.')}</p>
+            <p>{say(`在 ${list.workspace_path ?? '成員的 workspace'} 找不到最近的對話。`, `在 ${list.workspace_path ?? '成员的 workspace'} 找不到最近的对话。`, `No recent conversations in ${list.workspace_path ?? "the member's workspace"}.`)}</p>
           ) : (
             list.sessions.map(item => {
-              const elsewhere = item.source === 'claude_code' && item.cwd !== null && !sameDir(item.cwd, list.workspace_path);
               return (
                 <button
                   key={item.id}
@@ -272,8 +270,6 @@ function ResumeCliSessionButton({ sessionId, member, zh, locale, onDone }: {
                   <span>{item.title}</span>
                   <small>
                     {new Date(item.updated_at).toLocaleString()}
-                    {item.cwd ? ` · ${item.cwd}` : ''}
-                    {elsewhere ? say('（不同目錄）', '（不同目录）', ' (other folder)') : ''}
                   </small>
                 </button>
               );

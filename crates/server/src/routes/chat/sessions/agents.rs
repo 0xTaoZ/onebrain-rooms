@@ -475,11 +475,32 @@ fn member_workspace(session: &ChatSession, member: &ChatSessionAgent) -> Option<
         .filter(|path| !path.trim().is_empty())
 }
 
-fn same_directory(a: &str, b: &str) -> bool {
+/// Both directories exist and resolve to the same place. A conversation
+/// without a known folder, or a member without a workspace, never matches:
+/// resuming would run one project's conversation in another's folder.
+fn same_directory(a: Option<&str>, b: Option<&str>) -> bool {
+    let (Some(a), Some(b)) = (a, b) else {
+        return false;
+    };
     match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
         (Ok(a), Ok(b)) => a == b,
-        _ => a.trim_end_matches('/') == b.trim_end_matches('/'),
+        _ => false,
     }
+}
+
+/// The member's CLI conversations that ran in its own workspace.
+async fn cli_sessions_for_member(
+    source: services::services::cli_sessions::CliSessionSource,
+    workspace: Option<String>,
+) -> Result<Vec<services::services::cli_sessions::CliSession>, ApiError> {
+    tokio::task::spawn_blocking(move || {
+        services::services::cli_sessions::list_local_sessions(source)
+            .into_iter()
+            .filter(|found| same_directory(found.cwd.as_deref(), workspace.as_deref()))
+            .collect()
+    })
+    .await
+    .map_err(|err| ApiError::BadRequest(err.to_string()))
 }
 
 #[derive(Debug, Serialize)]
@@ -499,17 +520,14 @@ pub async fn list_member_cli_sessions(
     let pool = &deployment.db().pool;
     let member = member_in_session(pool, &session, session_agent_id).await?;
     let source = member_cli_source(pool, &member).await?;
+    let workspace_path = member_workspace(&session, &member);
     let sessions = match source {
-        Some(source) => tokio::task::spawn_blocking(move || {
-            services::services::cli_sessions::list_local_sessions(source)
-        })
-        .await
-        .map_err(|err| ApiError::BadRequest(err.to_string()))?,
+        Some(source) => cli_sessions_for_member(source, workspace_path.clone()).await?,
         None => Vec::new(),
     };
     Ok(ResponseJson(ApiResponse::success(MemberCliSessionsResponse {
         source,
-        workspace_path: member_workspace(&session, &member),
+        workspace_path,
         sessions,
     })))
 }
@@ -541,33 +559,26 @@ pub async fn resume_member_cli_session(
             "This member's CLI cannot continue terminal conversations".to_string(),
         ));
     };
-    // Only an id the CLI itself lists, never an arbitrary string.
+    // Only an id the CLI itself lists for this member's workspace.
     let wanted = payload.id.trim().to_string();
-    let found = tokio::task::spawn_blocking(move || {
-        services::services::cli_sessions::list_local_sessions(source)
-            .into_iter()
-            .find(|candidate| candidate.id == wanted)
-    })
-    .await
-    .map_err(|err| ApiError::BadRequest(err.to_string()))?;
+    let found = cli_sessions_for_member(source, member_workspace(&session, &member))
+        .await?
+        .into_iter()
+        .find(|candidate| candidate.id == wanted);
     let Some(found) = found else {
         return Err(ApiError::BadRequest(
-            "That conversation is not among the recent ones".to_string(),
+            "That conversation is not a recent one from this member's workspace".to_string(),
         ));
     };
-    // Claude Code finds a conversation by the directory it ran in.
-    if source == services::services::cli_sessions::CliSessionSource::ClaudeCode
-        && let (Some(cwd), Some(workspace)) =
-            (found.cwd.as_deref(), member_workspace(&session, &member))
-        && !same_directory(cwd, &workspace)
+    // One conditional update: if the member started a run meanwhile,
+    // nothing changes.
+    if ChatSessionAgent::bind_agent_session_if_idle(pool, session_agent_id, &found.id)
+        .await?
+        .is_none()
     {
-        return Err(ApiError::BadRequest(format!(
-            "That conversation ran in {cwd}, but this member works in {workspace}"
-        )));
+        return Err(ApiError::Conflict(
+            "The member is busy; continue a conversation after the run ends".to_string(),
+        ));
     }
-
-    ChatSessionAgent::reset_runtime_state(pool, session_agent_id, ChatSessionAgentState::Idle)
-        .await?;
-    ChatSessionAgent::update_agent_session_id(pool, session_agent_id, Some(found.id)).await?;
     Ok(ResponseJson(ApiResponse::success(())))
 }

@@ -6946,3 +6946,40 @@ async fn independent_round_snapshots_hide_other_members_work_on_every_entry_path
     assert!(super::blind_review::blind_review_scope(&messages, &[], &by_id(earlier), me).is_none());
     let _ = tokio::fs::remove_dir_all(blackboard.parent().unwrap().parent().unwrap()).await;
 }
+
+#[tokio::test]
+async fn binding_a_terminal_conversation_leaves_a_busy_member_untouched() {
+    let db = setup_chat_runner_db().await;
+    let session_id = Uuid::new_v4();
+    insert_test_chat_session(&db, session_id).await;
+    let agent = insert_test_chat_agent(&db, "resumer").await;
+    let member = insert_test_session_agent(&db, session_id, agent.id).await;
+
+    ChatSessionAgent::update_state(&db.pool, member.id, ChatSessionAgentState::Running)
+        .await
+        .unwrap();
+    ChatSessionAgent::update_agent_session_id(&db.pool, member.id, Some("current".into()))
+        .await
+        .unwrap();
+    let busy = ChatSessionAgent::bind_agent_session_if_idle(&db.pool, member.id, "terminal")
+        .await
+        .unwrap();
+    assert!(busy.is_none());
+    let unchanged = ChatSessionAgent::find_by_id(&db.pool, member.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(unchanged.state, ChatSessionAgentState::Running);
+    assert_eq!(unchanged.agent_session_id.as_deref(), Some("current"));
+
+    ChatSessionAgent::update_state(&db.pool, member.id, ChatSessionAgentState::Dead)
+        .await
+        .unwrap();
+    let bound = ChatSessionAgent::bind_agent_session_if_idle(&db.pool, member.id, "terminal")
+        .await
+        .unwrap()
+        .expect("idle member is bound");
+    assert_eq!(bound.state, ChatSessionAgentState::Idle);
+    assert_eq!(bound.agent_session_id.as_deref(), Some("terminal"));
+    assert!(bound.agent_message_id.is_none());
+}
