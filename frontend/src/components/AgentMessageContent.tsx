@@ -7,6 +7,7 @@ import { AgentMarkdown } from "@/components/AgentMarkdown";
 import { AgentRunStatusPill } from "@/components/AgentRunStatusPill";
 import { WorkflowCard } from "@/components/workflow/WorkflowCard";
 import { chatRunsApi } from "@/lib/api";
+import { streamingStructuredReplyText } from "@/lib/streamingReply";
 import {
   flattenRunFileChanges,
   type AgentFileRow,
@@ -226,8 +227,13 @@ export const AgentMessageContent: React.FC<AgentMessageContentProps> = ({
   const visibleMessageText = translatedMessageText ?? message.text;
   // Structured agent replies carry a derived body (send text, or the
   // conclusion when there is no send). Plain replies leave `replyText`
-  // undefined and we fall back to the raw/i18n-localized text.
-  const replyText = message.replyText ?? visibleMessageText;
+  // undefined and we fall back to the raw/i18n-localized text. While a
+  // structured reply streams its JSON is incomplete, so show the send text
+  // read so far rather than the raw protocol.
+  const replyText =
+    message.replyText ??
+    (isRunning ? streamingStructuredReplyText(visibleMessageText) : null) ??
+    visibleMessageText;
   const hasReplyText = replyText.trim().length > 0;
   const displayReplyText =
     hasReplyText || isRunning || hasFileRows || hasWorkflowCard
