@@ -235,10 +235,18 @@ fn commit_paths_locked(
     let mut add = vec!["add", "-A", "--"];
     add.extend(paths.iter().map(String::as_str));
     git(dir, &add, author)?;
-    if git(dir, &["diff", "--cached", "--quiet"], author).is_ok() {
+    // Commit only these paths: anything else already staged in the brain
+    // (by hand, or left by a failed run) is not this author's change.
+    let mut staged_query = vec!["diff", "--cached", "--name-only", "-z", "--"];
+    staged_query.extend(paths.iter().map(String::as_str));
+    let staged_raw = git(dir, &staged_query, author)?;
+    let staged: Vec<&str> = nul_paths(&staged_raw).collect();
+    if staged.is_empty() {
         return Ok(None);
     }
-    git(dir, &["commit", "-q", "--no-verify", "-m", message], author)?;
+    let mut commit = vec!["commit", "-q", "--no-verify", "-m", message, "--"];
+    commit.extend(staged);
+    git(dir, &commit, author)?;
     Ok(Some(
         git(dir, &["rev-parse", "HEAD"], author)?.trim().to_string(),
     ))
@@ -738,7 +746,9 @@ pub struct NewEntry {
 /// Write several entries and their `MEMORY.md` index lines in one commit, as
 /// an import does: a commit and a scan of the whole brain per entry made a
 /// large import slow and filled the history with one-file commits. Every
-/// path is checked before anything is written.
+/// path is checked before anything is written, and if a write fails the
+/// files already written and the index are put back as they were, so no
+/// half-written import is left for a later commit to sweep up.
 pub fn write_entries(
     dir: &Path,
     entries: &[NewEntry],
@@ -754,12 +764,37 @@ pub fn write_entries(
         .collect::<Result<Vec<_>, _>>()?;
     let _guard = brain_lock();
     ensure_brain_locked(dir)?;
-    for (entry, target) in entries.iter().zip(&targets) {
-        if let Some(parent) = target.parent() {
-            std::fs::create_dir_all(parent)?;
+    // What each file held before (None: it did not exist), first write wins.
+    let mut originals: Vec<(PathBuf, Option<Vec<u8>>)> = Vec::new();
+    let mut remember = |path: &Path| {
+        if !originals.iter().any(|(seen, _)| seen == path) {
+            originals.push((path.to_path_buf(), std::fs::read(path).ok()));
         }
-        std::fs::write(target, &entry.content)?;
-        upsert_memory_index(dir, &entry.rel_path, &entry.summary_line)?;
+    };
+    remember(&dir.join("MEMORY.md"));
+    for target in &targets {
+        remember(target);
+    }
+    let written =
+        entries
+            .iter()
+            .zip(&targets)
+            .try_for_each(|(entry, target)| -> Result<(), BrainError> {
+                if let Some(parent) = target.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                std::fs::write(target, &entry.content)?;
+                upsert_memory_index(dir, &entry.rel_path, &entry.summary_line)
+            });
+    if let Err(error) = written {
+        for (path, original) in &originals {
+            let _ = match original {
+                Some(bytes) => std::fs::write(path, bytes),
+                None if path.is_file() => std::fs::remove_file(path),
+                None => Ok(()),
+            };
+        }
+        return Err(error);
     }
     let mut paths: Vec<String> = entries.iter().map(|e| e.rel_path.clone()).collect();
     paths.push("MEMORY.md".to_string());
@@ -861,6 +896,57 @@ mod tests {
         }
         let status = git(&dir, &["status", "--porcelain"], None).unwrap();
         assert!(status.trim().is_empty(), "everything committed: {status}");
+    }
+
+    #[test]
+    fn a_failed_batch_leaves_the_brain_as_it_was() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("brain");
+        ensure_brain(&dir).unwrap();
+        let index_before = read(&dir, "MEMORY.md").unwrap();
+        let head_before = git(&dir, &["rev-parse", "HEAD"], None).unwrap();
+        // The second target is a folder, so writing it fails after the first.
+        std::fs::create_dir_all(dir.join("imported/blocked.md")).unwrap();
+        let entry = |rel: &str| NewEntry {
+            rel_path: rel.to_string(),
+            content: format!("# {rel}\n"),
+            summary_line: format!("{rel} summary"),
+        };
+
+        let result = write_entries(
+            &dir,
+            &[entry("imported/first.md"), entry("imported/blocked.md")],
+            "import:test",
+            "import",
+        );
+
+        assert!(result.is_err());
+        assert!(!dir.join("imported/first.md").exists());
+        assert_eq!(read(&dir, "MEMORY.md").unwrap(), index_before);
+        assert_eq!(
+            git(&dir, &["rev-parse", "HEAD"], None).unwrap(),
+            head_before
+        );
+        let status = git(&dir, &["status", "--porcelain"], None).unwrap();
+        assert!(status.trim().is_empty(), "{status}");
+    }
+
+    #[test]
+    fn an_entry_commit_leaves_other_staged_files_alone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("brain");
+        ensure_brain(&dir).unwrap();
+        std::fs::write(dir.join("rules/draft.md"), "half done\n").unwrap();
+        git(&dir, &["add", "rules/draft.md"], None).unwrap();
+
+        write_entry(&dir, "decisions/d.md", "# d\n", "d", "@agent", "decide").unwrap();
+
+        let files = git(&dir, &["show", "--name-only", "--format=", "HEAD"], None).unwrap();
+        assert!(files.contains("decisions/d.md"), "{files}");
+        assert!(!files.contains("rules/draft.md"), "{files}");
+        // Still staged for whoever staged it.
+        let staged = git(&dir, &["diff", "--cached", "--name-only"], None).unwrap();
+        assert_eq!(staged.trim(), "rules/draft.md");
     }
 
     #[test]
