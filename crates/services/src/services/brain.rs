@@ -977,7 +977,10 @@ mod tests {
         std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o644)).unwrap();
         assert!(result.is_err());
         assert_eq!(std::fs::read_to_string(&locked).unwrap(), "keep me\n");
-        assert!(!dir.join("imported/first.md").exists(), "nothing was written");
+        assert!(
+            !dir.join("imported/first.md").exists(),
+            "nothing was written"
+        );
     }
 
     #[test]
