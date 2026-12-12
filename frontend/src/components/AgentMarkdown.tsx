@@ -62,10 +62,17 @@ interface HastNode {
   children?: HastNode[];
 }
 
+/** Marks whose space is on their right: trimming that side closes a pair. */
+const CLOSING_PUNCTUATION = new Set(Array.from("，。、；：！？）」』】〉》〕］｝"));
+
 const haltSpan = (char: string): HastNode => ({
   type: "element",
   tagName: "span",
-  properties: { className: ["cjk-halt"] },
+  properties: {
+    className: CLOSING_PUNCTUATION.has(char)
+      ? ["cjk-halt", "cjk-halt-close"]
+      : ["cjk-halt"],
+  },
   children: [{ type: "text", value: char }],
 });
 
