@@ -65,6 +65,46 @@ const sessionDraftCache = new Map<string, string>();
 export const mentionQueryAt = (value: string, cursor: number): string | null =>
   value.slice(0, cursor).match(/(?:^|\s)@([\p{L}\p{N}_-]*)$/u)?.[1] ?? null;
 
+/**
+ * Whether a key event belongs to an input method still composing (Zhuyin,
+ * Pinyin, kana): its Enter picks a candidate and must not send or insert.
+ * WebKit can deliver that Enter after compositionend with keyCode 229.
+ */
+export const isImeComposingKey = (event: {
+  key: string;
+  keyCode?: number;
+  nativeEvent?: { isComposing?: boolean };
+}): boolean =>
+  Boolean(event.nativeEvent?.isComposing) ||
+  event.key === 'Process' ||
+  event.keyCode === 229;
+
+/**
+ * Replace the `@` word before the cursor (or the selection) with `handle`,
+ * adding a space before it when glued to text and after it unless one is
+ * already there.
+ */
+export const insertMentionText = (
+  value: string,
+  cursorStart: number,
+  cursorEnd: number,
+  handle: string,
+): { value: string; cursor: number } => {
+  const beforeCursor = value.slice(0, cursorStart);
+  const tokenMatch = beforeCursor.match(/@[\p{L}\p{N}_-]*$/u);
+  const replaceStart = tokenMatch
+    ? cursorStart - tokenMatch[0].length
+    : cursorStart;
+  const prefix = value.slice(0, replaceStart);
+  const suffix = value.slice(cursorEnd);
+  const leadingSpace = replaceStart === 0 || /\s$/.test(prefix) ? '' : ' ';
+  const trailingSpace = /^\s/.test(suffix) ? '' : ' ';
+  const inserted = `${leadingSpace}${handle}${trailingSpace}`;
+  const nextCursor =
+    prefix.length + inserted.length + (trailingSpace ? 0 : 1);
+  return { value: `${prefix}${inserted}${suffix}`, cursor: nextCursor };
+};
+
 /** Members whose name starts with, then contains, the typed handle. */
 export const filterMentionMembers = <M extends { name: string }>(
   members: M[],
@@ -312,19 +352,12 @@ const ChatComposerComponent: React.FC<ChatComposerProps> = ({
     const currentValue = input?.value ?? inputText;
     const cursorStart = input?.selectionStart ?? currentValue.length;
     const cursorEnd = input?.selectionEnd ?? cursorStart;
-    const beforeCursor = currentValue.slice(0, cursorStart);
-    const tokenMatch = beforeCursor.match(/@[\p{L}\p{N}_-]*$/u);
-    const replaceStart = tokenMatch
-      ? cursorStart - tokenMatch[0].length
-      : cursorStart;
-    const prefix = currentValue.slice(0, replaceStart);
-    const suffix = currentValue.slice(cursorEnd);
-    const leadingSpace =
-      replaceStart === 0 || /\s$/.test(prefix) ? '' : ' ';
-    const trailingSpace = suffix.length === 0 || /^\s/.test(suffix) ? ' ' : ' ';
-    const inserted = `${leadingSpace}${handle}${trailingSpace}`;
-    const nextValue = `${prefix}${inserted}${suffix}`;
-    const nextCursor = prefix.length + inserted.length;
+    const { value: nextValue, cursor: nextCursor } = insertMentionText(
+      currentValue,
+      cursorStart,
+      cursorEnd,
+      handle,
+    );
 
     setDraft(nextValue);
     setIsMemberPickerOpen(false);
@@ -370,6 +403,8 @@ const ChatComposerComponent: React.FC<ChatComposerProps> = ({
   };
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    // Enter while choosing an IME candidate picks the word, nothing more.
+    if (isImeComposingKey(event)) return;
     if (event.key === 'Tab' && event.shiftKey) return;
     if (preventTabFocusChange(event)) return;
 
