@@ -131,10 +131,14 @@ impl ChatMessage {
                           meta,
                           client_op_key,
                           created_at
-                   FROM chat_messages
-                   WHERE session_id = $1
-                   ORDER BY created_at ASC
-                   LIMIT $2"#,
+                   FROM (
+                       SELECT *
+                       FROM chat_messages
+                       WHERE session_id = $1
+                       ORDER BY created_at DESC
+                       LIMIT $2
+                   )
+                   ORDER BY created_at ASC"#,
             )
             .bind(session_id)
             .bind(limit)

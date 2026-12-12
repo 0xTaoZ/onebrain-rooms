@@ -1100,6 +1100,48 @@ async fn unmentioned_chat_messages_go_to_the_best_matching_member_or_the_lead() 
 }
 
 #[tokio::test]
+async fn an_unmentioned_follow_up_goes_to_the_member_who_spoke_last_in_a_long_chat() {
+    let db = setup_chat_runner_db().await;
+    let runner = ChatRunner::new(db.clone());
+    let session_id = Uuid::new_v4();
+    let session = insert_test_chat_session(&db, session_id).await;
+    let builder_agent = insert_test_chat_agent(&db, "builder").await;
+    let reviewer_agent = insert_test_chat_agent(&db, "reviewer").await;
+    let builder = insert_test_session_agent(&db, session_id, builder_agent.id).await;
+    let reviewer = insert_test_session_agent(&db, session_id, reviewer_agent.id).await;
+
+    // Early in the chat the reviewer speaks a lot; the builder spoke last.
+    let start = chrono::Utc::now() - chrono::Duration::minutes(30);
+    let mut speakers = vec![(&reviewer_agent, &reviewer); 10];
+    speakers.push((&builder_agent, &builder));
+    for (index, (agent, member)) in speakers.into_iter().enumerate() {
+        sqlx::query(
+            r#"INSERT INTO chat_messages (
+                   id, session_id, sender_type, sender_id, sender_session_agent_id,
+                   content, mentions, meta, created_at
+               ) VALUES (?1, ?2, 'agent', ?3, ?4, 'update', '[]', '{}', ?5)"#,
+        )
+        .bind(Uuid::new_v4())
+        .bind(session_id)
+        .bind(agent.id)
+        .bind(member.id)
+        .bind(start + chrono::Duration::minutes(index as i64))
+        .execute(&db.pool)
+        .await
+        .expect("insert earlier message");
+    }
+
+    // Naming the reviewer as the topic does not pull the follow-up away.
+    let follow_up = test_message("please fix what reviewer raised", json!({}));
+    let picked = runner
+        .resolve_default_mention_for_unmentioned_user_message(&session, &follow_up)
+        .await
+        .expect("resolve default mention")
+        .expect("a member is picked");
+    assert_eq!(picked.session_agent_id, builder.id);
+}
+
+#[tokio::test]
 async fn missing_mentioned_member_emits_correlated_error_and_marks_mention_failed() {
     let db = setup_chat_runner_db().await;
     let runner = ChatRunner::new(db.clone());
