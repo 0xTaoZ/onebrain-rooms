@@ -142,7 +142,7 @@ const markdownComponents: Components = {
   },
   code({ children }) {
     return (
-      <code className="break-words rounded bg-[var(--mono-bg)] px-[0.3em] py-0 font-mono text-[0.85em] font-normal text-[var(--ink)] [-webkit-box-decoration-break:clone] [box-decoration-break:clone] [overflow-wrap:anywhere]">
+      <code className="break-words rounded bg-[var(--mono-bg)] px-[0.2em] py-0 font-mono text-[0.85em] font-normal text-[var(--ink)] [-webkit-box-decoration-break:clone] [box-decoration-break:clone] [overflow-wrap:anywhere]">
         {children}
       </code>
     );
@@ -196,7 +196,7 @@ export const AgentMarkdown: React.FC<AgentMarkdownProps> = ({
 
   return (
     <div
-      className="min-w-0 max-w-full break-words leading-relaxed text-[var(--ink-body,var(--ink))] [text-autospace:normal] select-text"
+      className="min-w-0 max-w-full break-words leading-relaxed text-[var(--ink-body,var(--ink))] [text-autospace:normal] [text-spacing-trim:normal] select-text"
       style={markdownStyle}
     >
       {parts.mentions.length > 0 && (
