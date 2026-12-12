@@ -221,3 +221,7 @@ body[data-mode="paper"] .paper-rail-person[data-status="i"] .agent-character-ima
   .diff-annotation-bar button,
   .diff-annotation-bar select { min-height: 36px; }
 }
+
+/* The first of two adjacent full-width marks, set half-width (AgentMarkdown).
+   PingFang has halt but not chws, and WebKit ignores text-spacing-trim. */
+.cjk-halt { font-feature-settings: "halt"; }
