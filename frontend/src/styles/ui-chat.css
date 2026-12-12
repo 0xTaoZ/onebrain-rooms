@@ -223,5 +223,10 @@ body[data-mode="paper"] .paper-rail-person[data-status="i"] .agent-character-ima
 }
 
 /* The first of two adjacent full-width marks, set half-width (AgentMarkdown).
-   PingFang has halt but not chws, and WebKit ignores text-spacing-trim. */
-.cjk-halt { font-feature-settings: "halt"; }
+   PingFang has halt but not chws, and WebKit ignores text-spacing-trim. The
+   font is named outright: WebKit may not apply halt to a font it only falls
+   back to from -apple-system. */
+.cjk-halt { font-family: "PingFang TC", "PingFang SC", sans-serif; font-feature-settings: "halt"; }
+html:lang(zh-Hans) .cjk-halt { font-family: "PingFang SC", "PingFang TC", sans-serif; }
+html:lang(ja) .cjk-halt { font-family: "Hiragino Sans", "Hiragino Kaku Gothic ProN", sans-serif; }
+html:lang(ko) .cjk-halt { font-family: "Apple SD Gothic Neo", sans-serif; }

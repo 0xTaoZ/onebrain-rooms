@@ -73,13 +73,18 @@ const haltSpan = (char: string): HastNode => ({
  * Split a text into plain runs and half-width spans: a full-width mark
  * followed by another, as in ）： or 。」, is set half-width, so the pair
  * does not show a whole empty cell. Lone marks keep their full width.
+ * `following` is the first character of the next text in the same block,
+ * for a pair split by markup, as in **（甲）**：.
  */
-export const splitAdjacentPunctuation = (text: string): HastNode[] => {
+export const splitAdjacentPunctuation = (
+  text: string,
+  following?: string,
+): HastNode[] => {
   const chars = Array.from(text);
   const out: HastNode[] = [];
   let run = "";
   chars.forEach((char, index) => {
-    const next = chars[index + 1];
+    const next = index + 1 < chars.length ? chars[index + 1] : following;
     if (
       next !== undefined &&
       FULL_WIDTH_PUNCTUATION.has(char) &&
@@ -96,16 +101,50 @@ export const splitAdjacentPunctuation = (text: string): HastNode[] => {
   return out;
 };
 
-const halveAdjacentPunctuation = (node: HastNode) => {
-  if (!node.children) return;
-  if (node.tagName === "code" || node.tagName === "pre") return;
-  node.children = node.children.flatMap((child) => {
-    if (child.type === "text" && child.value) {
-      return splitAdjacentPunctuation(child.value);
+/** Elements that end a line of text: a pair never spans them. */
+const BLOCK_TAGS = new Set([
+  "p", "li", "ul", "ol", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote",
+  "table", "thead", "tbody", "tr", "td", "th", "div", "dl", "dt", "dd", "hr",
+]);
+/** Elements whose text is left alone and that break a pair. */
+const OPAQUE_TAGS = new Set(["code", "pre", "br", "img"]);
+
+const halveAdjacentPunctuation = (tree: HastNode) => {
+  // First pass: for each text, the first character of the text after it in
+  // the same block, across inline markup such as <strong> and <a>.
+  const following = new Map<HastNode, string>();
+  let previous: HastNode | null = null;
+  const link = (node: HastNode) => {
+    for (const child of node.children ?? []) {
+      if (child.type === "text") {
+        if (!child.value) continue;
+        if (previous) following.set(previous, Array.from(child.value)[0]);
+        previous = child;
+      } else if (child.type === "element") {
+        if (OPAQUE_TAGS.has(child.tagName ?? "")) {
+          previous = null;
+          continue;
+        }
+        const block = BLOCK_TAGS.has(child.tagName ?? "");
+        if (block) previous = null;
+        link(child);
+        if (block) previous = null;
+      }
     }
-    halveAdjacentPunctuation(child);
-    return [child];
-  });
+  };
+  link(tree);
+
+  const split = (node: HastNode) => {
+    if (!node.children || OPAQUE_TAGS.has(node.tagName ?? "")) return;
+    node.children = node.children.flatMap((child) => {
+      if (child.type === "text" && child.value) {
+        return splitAdjacentPunctuation(child.value, following.get(child));
+      }
+      split(child);
+      return [child];
+    });
+  };
+  split(tree);
 };
 
 /** Rehype plugin: half-width glyphs for adjacent full-width punctuation. */

@@ -25,6 +25,23 @@ assert.match(punctuation, /明顯<span class="cjk-halt">）<\/span>：可以。/
 assert.match(punctuation, /<code[^>]*>a）：b<\/code>/, 'code keeps its text');
 assert.match(punctuation, /試，好<span class="cjk-halt">」<\/span>。/);
 assert.doesNotMatch(punctuation, /text-spacing-trim/);
+
+// A pair split by markup still closes up: the mark before the boundary is
+// the one set half-width. Separate paragraphs and code never pair.
+const across = renderToStaticMarkup(
+  <AgentMarkdown
+    content={'**第一階段（效果）**：開始。\n\n他說「**好**」，然後。\n\n結尾。\n\n「下一段\n\n看 `x`：y（`z`）。'}
+  />,
+);
+assert.match(across, /效果<span class="cjk-halt">）<\/span><\/strong>：開始/);
+assert.match(across, /<strong>好<\/strong><span class="cjk-halt">」<\/span>，然後/);
+assert.match(across, /結尾。<\/p>/, 'no pair across paragraphs');
+assert.match(across, /<\/code>：y（<code/, 'code breaks a pair');
+assert.match(
+  across,
+  /<\/code><span class="cjk-halt">）<\/span>。<\/p>/,
+  'a pair after code still closes up within its text',
+);
 const code = markup.match(/<code class="([^"]*)"/)?.[1] ?? '';
 assert.doesNotMatch(code, /\bborder\b/);
 assert.match(code, /font-normal/);
