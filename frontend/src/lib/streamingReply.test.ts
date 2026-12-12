@@ -52,3 +52,26 @@ for (let end = 1; end <= full.length; end += 1) {
 }
 
 console.log('streamingReply tests passed');
+
+// ---- Fenced replies -------------------------------------------------------
+assert.equal(read('```'), '');
+assert.equal(read('```js'), '');
+assert.equal(read('```json\n[{"type":"send","content":"圍欄內'), '圍欄內');
+assert.equal(read('`code` text'), null);
+
+// ---- From assistant activity lines ------------------------------------------
+const { streamingStructuredReplyFromLines: fromLines } = await import('./streamingReply');
+assert.equal(fromLines([]), null);
+assert.equal(fromLines(['I will look at the files first.']), null);
+assert.equal(
+  fromLines(['I will look at the files first.', '[', '{"type":"send","to":"you","content":"看完了\\n結論', ]),
+  '看完了\n結論',
+);
+assert.equal(fromLines(['```json', '[{"type":"send","content":"a"},', '{"type":"send","content":"b']), 'a\n\nb');
+// A nested array opening on its own line does not hide the reply.
+assert.equal(
+  fromLines(['[', '{"type":"send","content":"回覆"},', '{"type":"artifact","content":', '[', '"a.ts"']),
+  '回覆',
+);
+assert.equal(fromLines(['[']), '');
+console.log('streamingReply line tests passed');

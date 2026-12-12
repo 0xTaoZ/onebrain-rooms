@@ -120,8 +120,13 @@ const readPartialItems = (text: string, start: number): PartialItem[] => {
   }
 };
 
-/** Whether the text opens like a protocol reply: `[` then `{` or nothing yet. */
-const PROTOCOL_START = /^\s*\[\s*(?:\{|$)/;
+/**
+ * Whether the text opens like a protocol reply: `[` then `{` or nothing yet,
+ * optionally inside a ```json fence (or a fence still arriving).
+ */
+const PROTOCOL_START = /^\s*(?:`{1,3}(?:json)?\s*)?\[\s*(?:\{|$)/i;
+/** A fence still arriving, before its `[`: show nothing rather than the raw text. */
+const FENCE_ONLY = /^\s*`{1,3}(?:j(?:s(?:o(?:n)?)?)?)?\s*$/i;
 
 /**
  * The visible reply of a structured reply still streaming: the `send`
@@ -130,6 +135,7 @@ const PROTOCOL_START = /^\s*\[\s*(?:\{|$)/;
  * An empty string means it is a protocol reply with nothing to show yet.
  */
 export const streamingStructuredReplyText = (text: string): string | null => {
+  if (FENCE_ONLY.test(text) && text.trim().length > 0) return '';
   if (!PROTOCOL_START.test(text)) return null;
   const items = readPartialItems(text, text.indexOf('[') + 1);
   return items
@@ -137,4 +143,26 @@ export const streamingStructuredReplyText = (text: string): string | null => {
     .map((item) => item.content?.value ?? '')
     .filter((content) => content.trim().length > 0)
     .join('\n\n');
+};
+
+/** A line that can open a protocol reply: `[`, `[{...`, or a ```json fence. */
+const PROTOCOL_OPENING_LINE = /^(?:`{3}(?:json)?\s*$|`{0,3}(?:json)?\s*\[\s*(?:\{|$))/i;
+
+/**
+ * The visible reply of a structured reply streaming as assistant activity
+ * lines (split on newlines, trimmed). An agent may narrate before it writes
+ * the reply, so read from the first line that opens a protocol array; a later
+ * opening (a pretty-printed nested `[`) is tried only if that shows nothing.
+ */
+export const streamingStructuredReplyFromLines = (
+  lines: readonly string[],
+): string | null => {
+  let found: string | null = null;
+  for (let start = 0; start < lines.length; start += 1) {
+    if (!PROTOCOL_OPENING_LINE.test(lines[start])) continue;
+    const text = streamingStructuredReplyText(lines.slice(start).join('\n'));
+    if (text) return text;
+    found ??= text;
+  }
+  return found;
 };
