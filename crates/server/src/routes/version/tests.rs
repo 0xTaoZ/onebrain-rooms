@@ -526,9 +526,19 @@ mod tests {
 mod updates_disabled_tests {
     use super::*;
 
+    // Updates stay off until they point at this fork.
+    const _: () = assert!(!UPDATES_ENABLED);
+
+    #[tokio::test]
+    async fn npx_update_is_refused_while_updates_are_off() {
+        let (status, body) = update_npx().await.expect_err("npx update must be refused");
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let body = serde_json::to_string(&body.0).unwrap();
+        assert!(body.contains("updates_disabled"), "{body}");
+    }
+
     #[test]
     fn disabled_updates_report_the_running_version_without_an_installer() {
-        assert!(!UPDATES_ENABLED, "updates stay off until they point at this fork");
         let response = updates_disabled_response(UpdateCheckQuery {
             platform: Some(UpdatePlatform::Macos),
             architecture: Some(UpdateArchitecture::Aarch64),

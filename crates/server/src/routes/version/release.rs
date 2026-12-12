@@ -22,6 +22,18 @@ pub async fn check_version(
 
 pub async fn update_npx(
 ) -> Result<ResponseJson<ActionApiResponse>, (StatusCode, Json<ActionApiResponse>)> {
+    if !UPDATES_ENABLED {
+        // Same code as the desktop installer's refusal.
+        return Err(action_api_error(
+            StatusCode::BAD_REQUEST,
+            update_error(
+                UpdateErrorStage::Download,
+                "updates_disabled",
+                "Updates are turned off in this build.",
+                false,
+            ),
+        ));
+    }
     if !should_stage_npx_update_for_restart().map_err(|message| {
         action_api_error(
             StatusCode::BAD_GATEWAY,
