@@ -115,12 +115,12 @@ pub struct WorkspaceFileContent {
     pub truncated: bool,
 }
 
-/// Read a text file for preview, but only one inside the chat's workspaces:
-/// the path, after resolving `..` and symlinks, must sit under one of them.
-fn read_workspace_text_file(
+/// Where a previewed file lives: a canonical workspace root and the file's
+/// path below it, after resolving `..` and symlinks.
+fn resolve_workspace_file(
     path: &str,
     workspace_paths: &[String],
-) -> Result<WorkspaceFileContent, String> {
+) -> Result<(PathBuf, PathBuf), String> {
     let trimmed = path.trim();
     if trimmed.is_empty() {
         return Err("Path is required".to_string());
@@ -138,22 +138,89 @@ fn read_workspace_text_file(
         validate_workspace_relative_path(requested)?;
         roots.iter().map(|root| root.join(requested)).collect()
     };
-    let resolved = candidates
+    candidates
         .iter()
         .filter_map(|candidate| std::fs::canonicalize(candidate).ok())
-        .find(|resolved| roots.iter().any(|root| resolved.starts_with(root)))
-        .ok_or_else(|| "File not found in this chat's workspace".to_string())?;
-    if !resolved.is_file() {
-        return Err("Path is not a file".to_string());
+        .find_map(|resolved| {
+            roots.iter().find_map(|root| {
+                let relative = resolved.strip_prefix(root).ok()?;
+                (!relative.as_os_str().is_empty()).then(|| (root.clone(), relative.to_path_buf()))
+            })
+        })
+        .ok_or_else(|| "File not found in this chat's workspace".to_string())
+}
+
+/// Open `relative` below the directory `root` one component at a time, each
+/// opened relative to the directory before it and refusing symlinks. A
+/// directory swapped for a link after the path was checked cannot redirect
+/// the read outside the workspace.
+#[cfg(unix)]
+fn open_beneath(root: &Path, relative: &Path) -> std::io::Result<std::fs::File> {
+    use std::{
+        ffi::{CString, OsStr},
+        os::{
+            fd::{AsRawFd, FromRawFd, OwnedFd},
+            unix::ffi::OsStrExt,
+        },
+    };
+
+    use nix::libc;
+
+    fn open_at(dir: Option<&OwnedFd>, name: &OsStr, flags: i32) -> std::io::Result<OwnedFd> {
+        let name = CString::new(name.as_bytes())
+            .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+        // SAFETY: `name` is a valid C string and `dir` an open descriptor.
+        let fd = unsafe {
+            match dir {
+                Some(dir) => libc::openat(dir.as_raw_fd(), name.as_ptr(), flags),
+                None => libc::open(name.as_ptr(), flags),
+            }
+        };
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: `fd` was just returned by open/openat and is owned here.
+        Ok(unsafe { OwnedFd::from_raw_fd(fd) })
     }
 
+    let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    let mut dir = open_at(None, root.as_os_str(), flags | libc::O_DIRECTORY)?;
+    let components: Vec<_> = relative.components().collect();
+    let Some((last, parents)) = components.split_last() else {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    };
+    for component in parents {
+        let Component::Normal(name) = component else {
+            return Err(std::io::ErrorKind::InvalidInput.into());
+        };
+        dir = open_at(Some(&dir), name, flags | libc::O_DIRECTORY)?;
+    }
+    let Component::Normal(name) = last else {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    };
+    // Non-blocking so a FIFO cannot hang the request.
+    let file = open_at(Some(&dir), name, flags | libc::O_NONBLOCK)?;
+    Ok(std::fs::File::from(file))
+}
+
+#[cfg(not(unix))]
+fn open_beneath(root: &Path, relative: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::File::open(root.join(relative))
+}
+
+fn read_resolved_workspace_file(
+    root: &Path,
+    relative: &Path,
+) -> Result<WorkspaceFileContent, String> {
     use std::io::Read as _;
+    let file = open_beneath(root, relative).map_err(|_| "Could not open the file".to_string())?;
+    // The type comes from the opened file itself, not from the path.
+    if !file.metadata().map_err(|err| err.to_string())?.is_file() {
+        return Err("Path is not a file".to_string());
+    }
     let mut bytes = Vec::new();
-    std::fs::File::open(&resolved)
-        .and_then(|file| {
-            file.take(WORKSPACE_FILE_PREVIEW_BYTES as u64 + 1)
-                .read_to_end(&mut bytes)
-        })
+    file.take(WORKSPACE_FILE_PREVIEW_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
         .map_err(|err| err.to_string())?;
     let truncated = bytes.len() > WORKSPACE_FILE_PREVIEW_BYTES;
     bytes.truncate(WORKSPACE_FILE_PREVIEW_BYTES);
@@ -161,23 +228,88 @@ fn read_workspace_text_file(
         return Err("Binary files cannot be previewed".to_string());
     }
     Ok(WorkspaceFileContent {
-        path: resolved.to_string_lossy().into_owned(),
+        path: root.join(relative).to_string_lossy().into_owned(),
         content: String::from_utf8_lossy(&bytes).into_owned(),
         truncated,
     })
+}
+
+#[cfg(test)]
+fn read_workspace_text_file(
+    path: &str,
+    workspace_paths: &[String],
+) -> Result<WorkspaceFileContent, String> {
+    let (root, relative) = resolve_workspace_file(path, workspace_paths)?;
+    read_resolved_workspace_file(&root, &relative)
+}
+
+/// The ways a reply could have written this file's path.
+fn mention_candidates(requested: &str, relative: &Path) -> Vec<String> {
+    let mut candidates = vec![
+        requested.trim().to_string(),
+        requested.trim().trim_start_matches("./").to_string(),
+        relative.to_string_lossy().into_owned(),
+    ];
+    candidates.retain(|candidate| !candidate.is_empty());
+    candidates.dedup();
+    candidates
+}
+
+/// Only files the chat itself mentioned (in a message, its metadata, or a
+/// reported artifact) can be previewed,
+/// not every file in its workspaces.
+async fn file_mentioned_in_session(
+    pool: &sqlx::SqlitePool,
+    session_id: Uuid,
+    candidates: &[String],
+) -> Result<bool, sqlx::Error> {
+    for candidate in candidates {
+        let found = sqlx::query_scalar::<_, i64>(
+            "SELECT EXISTS(SELECT 1 FROM chat_messages WHERE session_id = ?1 \
+             AND (instr(content, ?2) > 0 OR instr(CAST(meta AS TEXT), ?2) > 0)) \
+             OR EXISTS(SELECT 1 FROM chat_work_items WHERE session_id = ?1 \
+             AND instr(content, ?2) > 0)",
+        )
+        .bind(session_id)
+        .bind(candidate)
+        .fetch_one(pool)
+        .await?;
+        if found != 0 {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 pub async fn read_workspace_file(
     State(deployment): State<DeploymentImpl>,
     Query(query): Query<WorkspaceFileQuery>,
 ) -> Result<ResponseJson<ApiResponse<WorkspaceFileContent>>, ApiError> {
-    let workspace_paths = list_open_workspace_paths(&deployment.db().pool, query.session_id)
+    let pool = &deployment.db().pool;
+    let workspace_paths = list_open_workspace_paths(pool, query.session_id)
         .await
         .map_err(|err| ApiError::BadRequest(err.to_string()))?;
     let workspace_paths = prefer_workspace(workspace_paths, query.workspace_path.as_deref());
-    let path = query.path;
+    let requested = query.path.clone();
+    let resolved =
+        tokio::task::spawn_blocking(move || resolve_workspace_file(&requested, &workspace_paths))
+            .await
+            .map_err(|err| ApiError::BadRequest(err.to_string()))?;
+    let (root, relative) = match resolved {
+        Ok(found) => found,
+        Err(message) => return Ok(ResponseJson(ApiResponse::error(&message))),
+    };
+    let candidates = mention_candidates(&query.path, &relative);
+    if !file_mentioned_in_session(pool, query.session_id, &candidates)
+        .await
+        .map_err(|err| ApiError::BadRequest(err.to_string()))?
+    {
+        return Ok(ResponseJson(ApiResponse::error(
+            "Only files mentioned in this chat can be previewed",
+        )));
+    }
     let result =
-        tokio::task::spawn_blocking(move || read_workspace_text_file(&path, &workspace_paths))
+        tokio::task::spawn_blocking(move || read_resolved_workspace_file(&root, &relative))
             .await
             .map_err(|err| ApiError::BadRequest(err.to_string()))?;
     Ok(ResponseJson(match result {
@@ -890,6 +1022,73 @@ mod tests {
 
         std::fs::write(workspace.path().join("blob.bin"), [1u8, 0, 2]).unwrap();
         assert!(read_workspace_text_file("blob.bin", &roots).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn open_beneath_refuses_a_directory_swapped_for_a_link() {
+        let workspace = tempfile::tempdir().expect("workspace");
+        let outside = tempfile::tempdir().expect("outside");
+        std::fs::write(outside.path().join("report.md"), "outside").unwrap();
+        let root = std::fs::canonicalize(workspace.path()).unwrap();
+        // "docs" passed the check as a directory, then became a link out.
+        std::os::unix::fs::symlink(outside.path(), root.join("docs")).unwrap();
+        assert!(read_resolved_workspace_file(&root, Path::new("docs/report.md")).is_err());
+        std::os::unix::fs::symlink(outside.path().join("report.md"), root.join("x.md")).unwrap();
+        assert!(read_resolved_workspace_file(&root, Path::new("x.md")).is_err());
+    }
+
+    #[tokio::test]
+    async fn only_files_the_chat_mentioned_pass() {
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::query("CREATE TABLE chat_messages (session_id BLOB, content TEXT, meta TEXT)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("CREATE TABLE chat_work_items (session_id BLOB, content TEXT)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let session = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        sqlx::query("INSERT INTO chat_messages VALUES (?1, ?2, '{}'), (?3, ?4, '{}')")
+            .bind(session)
+            .bind(r#"[{"type":"artifact","content":["docs/report.md"]}]"#)
+            .bind(other)
+            .bind("see .env")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let seen = |path: &str| mention_candidates(path, Path::new(path));
+        assert!(
+            file_mentioned_in_session(&pool, session, &seen("docs/report.md"))
+                .await
+                .unwrap()
+        );
+        sqlx::query("INSERT INTO chat_work_items VALUES (?1, ?2)")
+            .bind(session)
+            .bind(r#"["src/lib.rs"]"#)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(
+            file_mentioned_in_session(&pool, session, &seen("src/lib.rs"))
+                .await
+                .unwrap()
+        );
+        assert!(
+            !file_mentioned_in_session(&pool, session, &seen(".env"))
+                .await
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn mention_candidates_cover_relative_and_dotted_forms() {
+        assert_eq!(
+            mention_candidates("./docs/a.md", Path::new("docs/a.md")),
+            vec!["./docs/a.md", "docs/a.md"]
+        );
     }
 
     #[test]
