@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { Archive, LoaderCircle, Pencil, Pin, Trash2, X } from 'lucide-react';
+import { Archive, Eraser, LoaderCircle, Pencil, Pin, Trash2, X } from 'lucide-react';
 import { useWorkspace } from '@/context/WorkspaceContext';
 import { useAppScale } from '@/context/AppScaleContext';
 import type { Session } from '@/types';
@@ -9,7 +9,7 @@ import type { Session } from '@/types';
 export type SessionMenuAnchor = { session: Session; x: number; y: number };
 
 const MENU_WIDTH = 180;
-const MENU_HEIGHT = 170;
+const MENU_HEIGHT = 204;
 
 const itemClass =
   'flex w-full cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-1.5 text-left text-[13px] text-[var(--ink-muted)] transition hover:bg-[var(--surface-1)] hover:text-[var(--ink)] focus-visible:bg-[var(--surface-1)] focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50';
@@ -21,7 +21,7 @@ const dialogClass =
  * The dialogs outlive the menu, so this stays mounted while `anchor` is null.
  */
 export function SessionActionsMenu({ anchor, onClose }: { anchor: SessionMenuAnchor | null; onClose: () => void }) {
-  const { t, renameSession, pinSession, archiveSession, deleteSession } = useWorkspace();
+  const { t, renameSession, pinSession, archiveSession, deleteSession, clearSessionHistory } = useWorkspace();
   const appScale = useAppScale();
   const menuRef = useRef<HTMLDivElement | null>(null);
   const [busy, setBusy] = useState<'pin' | 'archive' | null>(null);
@@ -31,6 +31,8 @@ export function SessionActionsMenu({ anchor, onClose }: { anchor: SessionMenuAnc
   const [renameError, setRenameError] = useState<string | null>(null);
   const [renameInFlight, setRenameInFlight] = useState(false);
   const [deleting, setDeleting] = useState<Session | null>(null);
+  // The same confirmation serves both permanent actions: delete the chat, or clear its history.
+  const [deleteKind, setDeleteKind] = useState<'delete' | 'clear'>('delete');
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deleteInFlight, setDeleteInFlight] = useState(false);
 
@@ -118,7 +120,8 @@ export function SessionActionsMenu({ anchor, onClose }: { anchor: SessionMenuAnc
     }
   };
 
-  const startDelete = (session: Session) => {
+  const startDelete = (session: Session, kind: 'delete' | 'clear' = 'delete') => {
+    setDeleteKind(kind);
     setDeleting(session);
     setDeleteError(null);
     onClose();
@@ -133,10 +136,13 @@ export function SessionActionsMenu({ anchor, onClose }: { anchor: SessionMenuAnc
     setDeleteInFlight(true);
     setDeleteError(null);
     try {
-      await deleteSession(deleting.id);
+      if (deleteKind === 'clear') await clearSessionHistory(deleting.id);
+      else await deleteSession(deleting.id);
       setDeleting(null);
     } catch (error) {
-      setDeleteError(errorText(error, tr('sidebar.deleteSessionFailed', 'Failed to delete session')));
+      setDeleteError(deleteKind === 'clear'
+        ? errorText(error, tr('sidebar.clearHistoryFailed', 'Failed to clear the history'))
+        : errorText(error, tr('sidebar.deleteSessionFailed', 'Failed to delete session')));
     } finally {
       setDeleteInFlight(false);
     }
@@ -195,6 +201,16 @@ export function SessionActionsMenu({ anchor, onClose }: { anchor: SessionMenuAnc
           role="menuitem"
           className={`${itemClass} !text-red-500 hover:!bg-red-500/10`}
           disabled={Boolean(busy)}
+          onClick={() => startDelete(session, 'clear')}
+        >
+          <Eraser className="h-3.5 w-3.5 shrink-0" />
+          {tr('sidebar.clearHistory', 'Clear history')}
+        </button>
+        <button
+          type="button"
+          role="menuitem"
+          className={`${itemClass} !text-red-500 hover:!bg-red-500/10`}
+          disabled={Boolean(busy)}
           onClick={() => startDelete(session)}
         >
           <Trash2 className="h-3.5 w-3.5 shrink-0" />
@@ -243,15 +259,19 @@ export function SessionActionsMenu({ anchor, onClose }: { anchor: SessionMenuAnc
           <div className="absolute inset-0 bg-black/40" onClick={closeDelete} />
           <section role="alertdialog" aria-modal="true" aria-labelledby="paper-delete-session-title" aria-describedby="paper-delete-session-desc" className={dialogClass}>
             <div className="space-y-3 p-5">
-              <h2 id="paper-delete-session-title" className="text-[14px] font-semibold text-[var(--ink)]">{tr('sidebar.deleteSessionConfirmTitle', 'Delete session?')}</h2>
+              <h2 id="paper-delete-session-title" className="text-[14px] font-semibold text-[var(--ink)]">{deleteKind === 'clear' ? tr('sidebar.clearHistoryConfirmTitle', 'Clear the history?') : tr('sidebar.deleteSessionConfirmTitle', 'Delete session?')}</h2>
               <p id="paper-delete-session-desc" className="text-[13px] leading-relaxed text-[var(--ink-muted)]">
-                {tr('sidebar.deleteSessionConfirmDesc', `"${deleting.title}" will be permanently deleted. This action cannot be undone.`, { name: deleting.title })}
+                {deleteKind === 'clear'
+                  ? tr('sidebar.clearHistoryConfirmDesc', `Every message in "${deleting.title}" is permanently deleted, along with run logs, shared records, attachments and the members' context. The chat, its members and settings stay. This cannot be undone.`, { name: deleting.title })
+                  : tr('sidebar.deleteSessionConfirmDesc', `"${deleting.title}" will be permanently deleted. This action cannot be undone.`, { name: deleting.title })}
               </p>
               {deleteError && <p className="text-[13px] text-red-500">{deleteError}</p>}
               <div className="flex justify-end gap-2 pt-2">
                 <button type="button" className="rounded-md border border-[var(--hairline-strong)] px-3 py-1.5 text-xs font-medium text-[var(--ink-muted)]" onClick={closeDelete} disabled={deleteInFlight} autoFocus>{tr('cancel', 'Cancel')}</button>
                 <button type="button" className="rounded-md bg-red-600 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50" onClick={() => void confirmDelete()} disabled={deleteInFlight}>
-                  {deleteInFlight ? tr('sidebar.deletingSession', 'Deleting...') : tr('sidebar.deleteSession', 'Delete')}
+                  {deleteKind === 'clear'
+                    ? (deleteInFlight ? tr('sidebar.clearingHistory', 'Clearing...') : tr('sidebar.clearHistory', 'Clear history'))
+                    : (deleteInFlight ? tr('sidebar.deletingSession', 'Deleting...') : tr('sidebar.deleteSession', 'Delete'))}
                 </button>
               </div>
             </div>

@@ -107,6 +107,7 @@ export interface WorkspaceContextProps {
   archiveSession: (sessionId: string) => Promise<void>;
   pinSession: (sessionId: string, pinned: boolean) => Promise<void>;
   deleteSession: (sessionId: string) => Promise<void>;
+  clearSessionHistory: (sessionId: string) => Promise<void>;
   restoreSession: (sessionId: string) => Promise<void>;
   messagesAsync: AsyncResourceState<Message[]>;
   refreshMessages: () => Promise<void>;

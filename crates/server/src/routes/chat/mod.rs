@@ -30,6 +30,10 @@ pub fn router(deployment: &DeploymentImpl) -> Router<DeploymentImpl> {
                 .delete(sessions::delete_session),
         )
         .route("/archive", axum::routing::post(sessions::archive_session))
+        .route(
+            "/clear-history",
+            axum::routing::post(sessions::clear_session_history),
+        )
         .route("/restore", axum::routing::post(sessions::restore_session))
         .route("/pin", axum::routing::post(sessions::pin_session))
         .route("/unpin", axum::routing::post(sessions::unpin_session))

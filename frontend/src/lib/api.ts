@@ -1217,6 +1217,14 @@ export const chatSessionsApi = {
     );
     return handleApiResponse<CreatePresetSnapshotResponse>(r);
   },
+  /** Remove every message and what came from them, keeping the chat and its members. */
+  clearHistory: async (sessionId: string): Promise<void> => {
+    const r = await makeRequest(
+      `/api/chat/sessions/${encodeURIComponent(sessionId)}/clear-history`,
+      { method: "POST" },
+    );
+    await handleApiResponse<void>(r);
+  },
   archive: async (sessionId: string): Promise<BackendChatSession> => {
     const r = await makeRequest(
       `/api/chat/sessions/${encodeURIComponent(sessionId)}/archive`,

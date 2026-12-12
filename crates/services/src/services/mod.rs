@@ -8,6 +8,7 @@ pub mod brain_recall;
 pub mod brain_redact;
 pub mod build_stats;
 pub mod chat;
+pub mod chat_history_clear;
 pub mod chat_history_file;
 pub mod chat_runner;
 pub mod chat_runtime_outbox;
