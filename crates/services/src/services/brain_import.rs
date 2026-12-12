@@ -270,7 +270,20 @@ pub fn adopt_decision(
     if slug == "entry" {
         slug = format!("decision-{}", now.format("%Y%m%d-%H%M%S"));
     }
-    let path = format!("decisions/{slug}.md");
+    // The slug keeps only ASCII, so different titles can share one (a
+    // Chinese question adopted from @claude is just "claude"). Never replace
+    // an earlier decision: add the time, then a number, until the path is
+    // free.
+    let mut path = format!("decisions/{slug}.md");
+    if brain::read(brain_dir, &path).is_ok() {
+        let stamped = format!("{slug}-{}", now.format("%Y%m%d-%H%M%S"));
+        path = format!("decisions/{stamped}.md");
+        let mut n = 2;
+        while brain::read(brain_dir, &path).is_ok() {
+            path = format!("decisions/{stamped}-{n}.md");
+            n += 1;
+        }
+    }
     let model_line = req
         .winner_model
         .as_deref()
@@ -1362,5 +1375,36 @@ mod tests {
                 .unwrap()
                 .contains(&resp.path)
         );
+    }
+
+    #[test]
+    fn adopt_decision_never_replaces_an_earlier_decision_with_the_same_slug() {
+        let tmp = tempfile::tempdir().unwrap();
+        let brain_dir = tmp.path().join("brain");
+        let adopt = |question: &str, answer: &str| {
+            adopt_decision(
+                &brain_dir,
+                AdoptDecisionRequest {
+                    // Only "(claude)" survives slugify: every one is "claude".
+                    title: format!("{question} (claude)"),
+                    winner_agent: "@claude".to_string(),
+                    winner_model: None,
+                    question: question.to_string(),
+                    answer: answer.to_string(),
+                    alternatives: vec![],
+                },
+            )
+            .unwrap()
+        };
+        let first = adopt("要不要打包？", "先打包");
+        let second = adopt("字型怎麼選？", "用 PingFang");
+        let third = adopt("第三個問題", "第三個答案");
+        assert_eq!(first.path, "decisions/claude.md");
+        assert_ne!(second.path, first.path);
+        assert_ne!(third.path, second.path);
+        assert_ne!(third.path, first.path);
+        assert!(brain::read(&brain_dir, &first.path).unwrap().contains("先打包"));
+        assert!(brain::read(&brain_dir, &second.path).unwrap().contains("用 PingFang"));
+        assert!(brain::read(&brain_dir, &third.path).unwrap().contains("第三個答案"));
     }
 }
