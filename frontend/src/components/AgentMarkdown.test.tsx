@@ -68,7 +68,7 @@ const bold = (md: string) => renderToStaticMarkup(<AgentMarkdown content={md} />
 assert.match(bold('**他說「好」。**接著是一般文字。'), /<strong>他說「好<span class="cjk-halt cjk-halt-close">」<\/span>。<\/strong>接著/);
 // An opening ** after a letter and before punctuation still opens.
 assert.match(bold('文字**「引號」**後面'), /文字<strong>「引號」<\/strong>後面/);
-// The zero-width spaces used for this never reach the page.
+// No zero-width space is added to the page.
 assert.ok(!bold('**他說「好」。**接著').includes('​'));
 // Runs of bold separated by punctuation still pair up as written.
 assert.match(bold('**重點**、**次重點**、**再一個**。'), /<strong>重點<\/strong>、<strong>次重點<\/strong>、<strong>再一個<\/strong>。/);
@@ -77,6 +77,29 @@ assert.equal(cjkFriendlyEmphasis('`。**接`'), '`。**接`');
 assert.equal(cjkFriendlyEmphasis('```\n。**接\n```'), '```\n。**接\n```');
 // Plain English emphasis is untouched.
 assert.equal(cjkFriendlyEmphasis('a **b** c'), 'a **b** c');
+// The private-use mark used for this never reaches the page.
+assert.ok(!bold('**他說「好」。**接著').includes(''));
+// Every fence family and length is code: tildes, longer fences, unclosed fences.
+assert.equal(cjkFriendlyEmphasis('~~~python\nname = "。**接"\n~~~'), '~~~python\nname = "。**接"\n~~~');
+assert.equal(cjkFriendlyEmphasis('````\n```\n。**接\n````'), '````\n```\n。**接\n````');
+assert.equal(cjkFriendlyEmphasis('~~~\n。**接\n```\n。**接'), '~~~\n。**接\n```\n。**接');
+assert.equal(cjkFriendlyEmphasis('``a ` 。**接``'), '``a ` 。**接``');
+// Copied code keeps its exact text even when prose around it is adjusted.
+assert.match(
+  bold('**他說「好」。**接著\n\n~~~\nname = "。**接"\n~~~'),
+  /name = &quot;。\*\*接&quot;/,
+);
+// Link destinations, reference definitions and URLs keep every character.
+assert.equal(cjkFriendlyEmphasis('[開啟](https://example.com/。**接)'), '[開啟](https://example.com/。**接)');
+assert.equal(cjkFriendlyEmphasis('[a]: https://example.com/。**接'), '[a]: https://example.com/。**接');
+assert.equal(cjkFriendlyEmphasis('見 https://example.com/。**接'), '見 https://example.com/。**接');
+assert.match(
+  bold('**他說「好」。**接著 [開啟](https://example.com/。**接)'),
+  /href="https:\/\/example.com\/%E3%80%82\*\*%E6%8E%A5"/,
+);
+// Zero-width spaces the author wrote are kept.
+assert.match(bold('alpha​beta'), /alpha​beta/);
+assert.match(bold('**他說「好」。**接著 alpha​beta'), /alpha​beta/);
 
 // An opening pair split by markup trims the first mark.
 assert.match(

@@ -1,18 +1,24 @@
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
+import {
+  filterMentionMembers,
+  insertMentionText,
+  isBroadcastHandle,
+  isImeComposingKey,
+  mentionQueryAt,
+} from './mentionPicker';
 
-// ChatComposer imports stylesheets; Node only needs its pure helpers.
-registerHooks({
-  load(url, context, nextLoad) {
-    if (url.endsWith('.css')) {
-      return { format: 'module', source: 'export default {};', shortCircuit: true };
-    }
-    return nextLoad(url, context);
-  },
-});
-
-const { mentionQueryAt, filterMentionMembers, insertMentionText, isImeComposingKey } =
-  await import('./ChatComposer');
+// Broadcast handles never open the picker, even when a member's name
+// contains them, so pasting @all and pressing Enter sends the broadcast.
+assert.ok(isBroadcastHandle('all'));
+assert.ok(isBroadcastHandle('ALL'));
+assert.ok(isBroadcastHandle('全體'));
+assert.ok(isBroadcastHandle('全体'));
+assert.ok(!isBroadcastHandle('alli'), 'typing on past @all completes members again');
+assert.deepEqual(
+  filterMentionMembers([{ name: 'allison' }], 'all').map((m) => m.name),
+  ['allison'],
+  'the filter alone would match, so the composer must check isBroadcastHandle',
+);
 
 // The picker follows the @ word at the cursor.
 assert.equal(mentionQueryAt('@', 1), '');

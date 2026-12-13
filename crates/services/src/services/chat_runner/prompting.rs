@@ -1101,6 +1101,8 @@ impl ChatRunner {
 
         markdown.push_str("## Using language: \n");
         markdown.push_str(prompt_language.setting);
+        markdown.push('\n');
+        markdown.push_str(prompt_language.instruction);
         markdown.push_str("\n\n");
 
         if !is_protocol_retry {

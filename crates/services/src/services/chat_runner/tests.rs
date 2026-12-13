@@ -4850,7 +4850,7 @@ fn build_exact_markdown_prompt_matches_expected_input_template() {
     assert!(prompt.contains("- name: fullstack"));
     assert!(prompt.contains("Full-stack Engineer"));
     assert!(prompt.contains("## Using language:"));
-    assert!(prompt.contains("simplified_chinese"));
+    assert!(prompt.contains("simplified_chinese\nYou MUST respond in Simplified Chinese.\n"));
     assert!(prompt.contains("## Team Protocol"));
     assert!(prompt.contains("Follow the team protocol."));
     assert!(prompt.contains("## Group Members"));
