@@ -49,31 +49,106 @@ export const extractAgentMarkdownParts = (
   return { mentions, markdown };
 };
 
-const ZERO_WIDTH_SPACE = "\u200b";
+/**
+ * Mark put beside `**` by cjkFriendlyEmphasis and removed again after
+ * parsing. A private-use character is neither whitespace nor punctuation, so
+ * CommonMark treats it like a letter; unlike U+200B it does not occur in
+ * normal text. Content that already holds one is left unmarked, so cleanup
+ * never removes a character the author wrote.
+ */
+const EMPHASIS_MARK = "\ue000";
+const EMPHASIS_MARK_ENCODED = "%EE%80%80";
 /** Full-width punctuation, for the emphasis fix below. */
 const CJK_PUNCTUATION_CLASS = "，。、；：！？）」』】〉》〕］｝（「『【〈《〔［｛";
+
+interface MarkdownSegment {
+  text: string;
+  code: boolean;
+}
+
+/**
+ * Split markdown into prose and fenced code blocks. A fence opens with three
+ * or more backticks or tildes (up to three spaces of indent) and closes with
+ * the same character, at least as many, and nothing else on the line; an
+ * unclosed fence runs to the end, as in CommonMark.
+ */
+const splitFencedCode = (markdown: string): MarkdownSegment[] => {
+  const segments: MarkdownSegment[] = [];
+  let prose = "";
+  let block = "";
+  let fence: { char: string; length: number } | null = null;
+  for (const line of markdown.split(/(?<=\n)/)) {
+    const body = line.replace(/\r?\n$/, "");
+    if (!fence) {
+      const open = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(body);
+      // A backtick fence's info string cannot contain a backtick.
+      if (open && !(open[1][0] === "`" && open[2].includes("`"))) {
+        if (prose) segments.push({ text: prose, code: false });
+        prose = "";
+        fence = { char: open[1][0], length: open[1].length };
+        block = line;
+      } else {
+        prose += line;
+      }
+      continue;
+    }
+    block += line;
+    const run = /^ {0,3}(`+|~+)[ \t]*$/.exec(body);
+    if (run && run[1][0] === fence.char && run[1].length >= fence.length) {
+      segments.push({ text: block, code: true });
+      block = "";
+      fence = null;
+    }
+  }
+  if (fence) segments.push({ text: block, code: true });
+  if (prose) segments.push({ text: prose, code: false });
+  return segments;
+};
+
+/**
+ * Parts of prose that must keep every character: code spans (any backtick
+ * run), link destinations, reference definitions, autolinks and bare URLs.
+ */
+const PROTECTED_INLINE = new RegExp(
+  [
+    "(?<!`)(`+)(?!`)[\\s\\S]*?(?<!`)\\1(?!`)",
+    "\\]\\([^)]*\\)",
+    "^ {0,3}\\[[^\\]\\n]+\\]:[^\\n]*",
+    "<[a-zA-Z][a-zA-Z0-9+.-]{1,31}:[^>\\s]*>",
+    "(?:https?:\\/\\/|www\\.)[^\\s<]*",
+  ].join("|"),
+  "gmu",
+);
 
 /**
  * Let `**` and `__` work next to Chinese punctuation. CommonMark does not
  * close `**他說「好」。**接著` (the closing `**` follows punctuation and is
  * followed by a letter) nor open `文字**「引號」**` (the opening `**`
- * follows a letter and is followed by punctuation). A zero-width space
- * between the mark and the run fixes both; the punctuation rehype pass drops
- * it again. Code spans and fenced code are left alone.
+ * follows a letter and is followed by punctuation). A mark between the `**`
+ * and the run fixes both; the punctuation rehype pass drops it again. Code,
+ * link destinations and URLs are left alone.
  */
 export const cjkFriendlyEmphasis = (markdown: string): string => {
-  if (!/\*\*|__/.test(markdown)) return markdown;
+  if (!/\*\*|__/.test(markdown) || markdown.includes(EMPHASIS_MARK)) return markdown;
   const punct = `[${CJK_PUNCTUATION_CLASS}]`;
   const closer = new RegExp(`(${punct})(\\*\\*|__)(?=[^\\s${CJK_PUNCTUATION_CLASS}*_])`, "gu");
   const opener = new RegExp(`([^\\s${CJK_PUNCTUATION_CLASS}*_\\\\])(\\*\\*|__)(?=${punct})`, "gu");
   const fix = (text: string) =>
     text
-      .replace(closer, `$1${ZERO_WIDTH_SPACE}$2`)
-      .replace(opener, `$1$2${ZERO_WIDTH_SPACE}`);
-  // Fenced blocks and inline code spans pass through unchanged.
-  return markdown
-    .split(/(^```[^\n]*\n[\s\S]*?^```[^\n]*$|`[^`\n]+`)/m)
-    .map((part, index) => (index % 2 === 1 ? part : fix(part)))
+      .replace(closer, `$1${EMPHASIS_MARK}$2`)
+      .replace(opener, `$1$2${EMPHASIS_MARK}`);
+  const fixProse = (prose: string) => {
+    let out = "";
+    let last = 0;
+    for (const match of prose.matchAll(PROTECTED_INLINE)) {
+      const at = match.index ?? 0;
+      out += fix(prose.slice(last, at)) + match[0];
+      last = at + match[0].length;
+    }
+    return out + fix(prose.slice(last));
+  };
+  return splitFencedCode(markdown)
+    .map((segment) => (segment.code ? segment.text : fixProse(segment.text)))
     .join("");
 };
 
@@ -151,7 +226,30 @@ const BLOCK_TAGS = new Set([
 /** Elements whose text is left alone and that break a pair. */
 const OPAQUE_TAGS = new Set(["code", "pre", "br", "img"]);
 
+/**
+ * Drop the marks cjkFriendlyEmphasis put beside `**`, everywhere: they are
+ * never the author's (content holding one is not marked), so neither text,
+ * code nor a link address keeps one.
+ */
+const stripEmphasisMarks = (node: HastNode) => {
+  if (node.type === "text" && node.value?.includes(EMPHASIS_MARK)) {
+    node.value = node.value.split(EMPHASIS_MARK).join("");
+  }
+  const properties = node.properties;
+  if (properties) {
+    for (const [key, value] of Object.entries(properties)) {
+      if (typeof value === "string") {
+        properties[key] = value
+          .split(EMPHASIS_MARK).join("")
+          .split(EMPHASIS_MARK_ENCODED).join("");
+      }
+    }
+  }
+  node.children?.forEach(stripEmphasisMarks);
+};
+
 const halveAdjacentPunctuation = (tree: HastNode) => {
+  stripEmphasisMarks(tree);
   // First pass: for each text, the first character of the text after it in
   // the same block, across inline markup such as <strong> and <a>.
   const following = new Map<HastNode, string>();
@@ -159,11 +257,6 @@ const halveAdjacentPunctuation = (tree: HastNode) => {
   const link = (node: HastNode) => {
     for (const child of node.children ?? []) {
       if (child.type === "text") {
-        // Drop the zero-width spaces cjkFriendlyEmphasis put beside `**`, so
-        // they neither split a pair nor end up in copied text.
-        if (child.value?.includes(ZERO_WIDTH_SPACE)) {
-          child.value = child.value.split(ZERO_WIDTH_SPACE).join("");
-        }
         if (!child.value) continue;
         if (previous) following.set(previous, Array.from(child.value)[0]);
         previous = child;
