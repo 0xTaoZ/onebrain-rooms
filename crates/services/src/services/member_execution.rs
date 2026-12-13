@@ -861,12 +861,17 @@ mod tests {
             RunnerKind::QwenCode,
             RunnerKind::KimiCode,
             RunnerKind::QoderCli,
-            RunnerKind::Hermes,
             RunnerKind::DeepseekHarness,
         ] {
             let executor = profiles.get_coding_agent_or_default(&ExecutorProfileId::new(runner));
             assert!(!executor_acp_full_access_enabled(&executor), "{runner}");
         }
+
+        // Hermes native tools cannot be held to the workspace, so its default
+        // profile asks for full access instead of being refused.
+        let hermes =
+            profiles.get_coding_agent_or_default(&ExecutorProfileId::new(RunnerKind::Hermes));
+        assert!(executor_acp_full_access_enabled(&hermes));
     }
 
     #[test]

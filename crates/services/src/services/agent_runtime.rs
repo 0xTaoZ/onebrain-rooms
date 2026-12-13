@@ -1950,7 +1950,10 @@ mod tests {
 
     use executors::executors::{
         AppendPrompt,
-        acp::{AcpConfigChoice, AcpConfigOptionKind, AcpConfigOptionSnapshot, AcpConfigSource},
+        acp::{
+            AcpAccessMode, AcpConfigChoice, AcpConfigOptionKind, AcpConfigOptionSnapshot,
+            AcpConfigSource, AcpExecutionOptions,
+        },
         deepseek_harness::DeepseekHarness,
         kimi::KimiCode,
         kiro::KiroCli,
@@ -3859,9 +3862,16 @@ mod tests {
             config.model.is_none(),
             "default Hermes profile must not pin a model so the ACP probe stays authoritative"
         );
-        assert!(
-            config.acp.is_none(),
-            "default Hermes profile must not carry ACP options so member overlays apply cleanly"
+        // Hermes refuses workspace-only access, so its profile names full
+        // access. Member options overlay field by field, so nothing else may
+        // be set here.
+        assert_eq!(
+            config.acp,
+            Some(AcpExecutionOptions {
+                access_mode: Some(AcpAccessMode::FullAccess),
+                ..Default::default()
+            }),
+            "default Hermes profile may only carry full access so member overlays apply cleanly"
         );
     }
 }
