@@ -649,7 +649,11 @@
     },
     "HERMES": {
       "DEFAULT": {
-        "HERMES": {}
+        "HERMES": {
+          "acp": {
+            "access_mode": "full_access"
+          }
+        }
       }
     },
     "KIRO_CLI": {
