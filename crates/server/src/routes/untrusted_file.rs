@@ -15,6 +15,7 @@ pub(crate) const UNTRUSTED_FILE_CSP: &str =
 /// Raster image types a browser can only ever draw, never execute.
 const INLINE_IMAGE_TYPES: &[&str] = &[
     "image/png",
+    "image/apng",
     "image/jpeg",
     "image/jpg",
     "image/gif",
@@ -57,8 +58,13 @@ pub(crate) fn serve_as(declared: Option<&str>) -> ServeAs {
         };
     }
     if essence.starts_with("text/") {
+        // The bytes are served unchanged, so keep the charset they were
+        // uploaded with; only an absent or malformed one becomes UTF-8.
+        let charset = declared
+            .and_then(declared_charset)
+            .unwrap_or("utf-8".to_string());
         return ServeAs {
-            content_type: "text/plain; charset=utf-8".to_string(),
+            content_type: format!("text/plain; charset={charset}"),
             inline: true,
         };
     }
@@ -66,6 +72,24 @@ pub(crate) fn serve_as(declared: Option<&str>) -> ServeAs {
         content_type: "application/octet-stream".to_string(),
         inline: false,
     }
+}
+
+/// The `charset` parameter of a MIME type, if it is a plain token such as
+/// `windows-1252` (no quotes, spaces or separators that could alter the header).
+fn declared_charset(declared: &str) -> Option<String> {
+    declared.split(';').skip(1).find_map(|param| {
+        let (name, value) = param.split_once('=')?;
+        if !name.trim().eq_ignore_ascii_case("charset") {
+            return None;
+        }
+        let value = value.trim().trim_matches('"');
+        let valid = !value.is_empty()
+            && value.len() <= 40
+            && value
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':'));
+        valid.then(|| value.to_ascii_lowercase())
+    })
 }
 
 /// Add Content-Type, nosniff and the sandbox CSP to a response builder.
@@ -109,9 +133,31 @@ mod tests {
 
     #[test]
     fn images_stay_inline() {
-        let serve = serve_as(Some("image/png"));
-        assert_eq!(serve.content_type, "image/png");
-        assert!(serve.inline);
+        for declared in ["image/png", "image/apng"] {
+            let serve = serve_as(Some(declared));
+            assert_eq!(serve.content_type, declared);
+            assert!(serve.inline);
+        }
+    }
+
+    #[test]
+    fn text_keeps_a_valid_declared_charset() {
+        let serve = serve_as(Some("text/plain; charset=windows-1252"));
+        assert_eq!(serve.content_type, "text/plain; charset=windows-1252");
+        let serve = serve_as(Some("text/html; Charset=\"ISO-8859-1\""));
+        assert_eq!(serve.content_type, "text/plain; charset=iso-8859-1");
+        for declared in [
+            "text/plain",
+            "text/plain; charset=",
+            "text/plain; charset=utf-8, text/html",
+            "text/plain; charset=a b",
+        ] {
+            assert_eq!(
+                serve_as(Some(declared)).content_type,
+                "text/plain; charset=utf-8",
+                "{declared}"
+            );
+        }
     }
 
     #[test]
