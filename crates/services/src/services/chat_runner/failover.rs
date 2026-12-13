@@ -62,10 +62,20 @@ fn find_matching_quotas<'a>(
     quotas: &'a [RuntimeQuota],
 ) -> Vec<&'a RuntimeQuota> {
     let exact_key = scope_key(runner, model);
+    // A model with exact numbers of its own is not judged by a runner-level
+    // entry that only covers the default model group.
+    let has_own_exact = model.is_some()
+        && quotas.iter().any(|q| {
+            q.scope_key == exact_key
+                && matches!(q.source, QuotaSource::ExactLocal | QuotaSource::ExactApi)
+        });
     quotas
         .iter()
         .filter(|q| {
-            q.scope_key == exact_key || (q.runner == runner && q.model_name.is_none())
+            q.scope_key == exact_key
+                || (q.runner == runner
+                    && q.model_name.is_none()
+                    && !(q.group_fallback && has_own_exact))
         })
         .collect()
 }
@@ -162,6 +172,7 @@ mod tests {
         });
         let severity = compute_severity(primary.as_ref(), None, limit_reached, cooldown_until, now_unix);
         RuntimeQuota {
+            group_fallback: false,
             scope_key: scope_key(runner, model),
             runner: runner.to_string(),
             model_name: model.map(str::to_string),
@@ -176,6 +187,31 @@ mod tests {
             severity_percent: severity,
             observed_at: None,
         }
+    }
+
+    #[test]
+    fn gemini_group_limit_does_not_block_other_antigravity_groups() {
+        let now = 1_765_000_000;
+        // Runner-level Gemini card is exhausted; the partner group is not.
+        let mut gemini = make_quota("ANTIGRAVITY", None, 100.0, None, true, now);
+        gemini.source = QuotaSource::ExactLocal;
+        gemini.group_fallback = true;
+        let mut partner = make_quota("ANTIGRAVITY", Some("claude-opus-5-5"), 10.0, None, false, now);
+        partner.source = QuotaSource::ExactLocal;
+        let quotas = vec![gemini.clone(), partner];
+
+        assert!(is_target_blocked("ANTIGRAVITY", Some("claude-opus-5-5"), &quotas, None, now).is_none());
+        // Gemini models (no entry of their own) are still judged by the Gemini card.
+        assert!(is_target_blocked("ANTIGRAVITY", Some("gemini-4-neon"), &quotas, None, now).is_some());
+        assert!(is_target_blocked("ANTIGRAVITY", None, &quotas, None, now).is_some());
+
+        // A genuine runner-wide entry (not a group fallback) still blocks every model.
+        let mut runner_wide = gemini;
+        runner_wide.group_fallback = false;
+        let mut partner = make_quota("ANTIGRAVITY", Some("claude-opus-5-5"), 10.0, None, false, now);
+        partner.source = QuotaSource::ExactLocal;
+        let quotas = vec![runner_wide, partner];
+        assert!(is_target_blocked("ANTIGRAVITY", Some("claude-opus-5-5"), &quotas, None, now).is_some());
     }
 
     #[test]

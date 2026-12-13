@@ -68,6 +68,13 @@ pub struct RuntimeQuota {
     pub severity_percent: f64,
     /// When the CLI recorded these numbers (its last turn or API probe).
     pub observed_at: Option<String>,
+    /// A runner-level entry that only describes the runner's default model
+    /// group (Antigravity's Gemini group). Models with an exact entry of their
+    /// own are judged by that entry instead; runner-wide cooldowns are merged
+    /// into every exact entry, so they still apply. Internal to failover.
+    #[serde(skip)]
+    #[ts(skip)]
+    pub group_fallback: bool,
 }
 
 pub fn compute_severity(
@@ -190,6 +197,7 @@ pub fn parse_codex_log(text: &str) -> Option<RuntimeQuota> {
             now_unix,
         );
         Some(RuntimeQuota {
+            group_fallback: false,
             scope_key: "CODEX".to_string(),
             runner: "CODEX".to_string(),
             model_name: None,
@@ -274,6 +282,7 @@ fn learned_or_cooldown_quota(row: &RuntimeQuotaState, now: DateTime<Utc>) -> Opt
             now_unix,
         );
         return Some(RuntimeQuota {
+            group_fallback: false,
             scope_key: row.scope_key.clone(),
             runner: row.runner.clone(),
             model_name: row.model_name.clone(),
@@ -296,6 +305,7 @@ fn learned_or_cooldown_quota(row: &RuntimeQuotaState, now: DateTime<Utc>) -> Opt
 
     if in_cooldown {
         return Some(RuntimeQuota {
+            group_fallback: false,
             scope_key: row.scope_key.clone(),
             runner: row.runner.clone(),
             model_name: row.model_name.clone(),
@@ -329,18 +339,26 @@ pub fn merge_quotas(
     let mut merged: Vec<RuntimeQuota> = Vec::new();
 
     for q in &mut exact {
-        if let Some(runner_state) = states.iter().find(|row| {
-            row.scope_key == q.scope_key || (row.runner == q.runner && row.model_name.is_none())
-        }) {
-            let cooldown_until = parse_rfc3339_utc(runner_state.cooldown_until.as_deref())
+        // The entry's own row and the runner-wide row both apply, so a
+        // runner-wide cooldown reaches every exact entry of that runner.
+        let own = states.iter().find(|row| row.scope_key == q.scope_key);
+        let runner_wide = states
+            .iter()
+            .find(|row| row.runner == q.runner && row.model_name.is_none());
+        for row in own.into_iter().chain(runner_wide) {
+            let cooldown_until = parse_rfc3339_utc(row.cooldown_until.as_deref())
                 .map(|dt| dt.timestamp())
                 .filter(|&ts| ts > now_unix);
-            if cooldown_until.is_some() {
-                q.cooldown_until = cooldown_until;
+            if let Some(until) = cooldown_until
+                && q.cooldown_until.is_none_or(|current| until > current)
+            {
+                q.cooldown_until = Some(until);
                 q.limit_reached = true;
-                q.last_hit_kind = runner_state.last_hit_kind.clone();
+                q.last_hit_kind = row.last_hit_kind.clone();
             }
-            q.learned_samples = u32::try_from(runner_state.sample_count.max(0)).unwrap_or(u32::MAX);
+        }
+        if let Some(row) = own.or(runner_wide) {
+            q.learned_samples = u32::try_from(row.sample_count.max(0)).unwrap_or(u32::MAX);
         }
         q.severity_percent = compute_severity(
             q.primary.as_ref(),
@@ -399,6 +417,11 @@ struct ClaudeRateLimits {
     five_hour: Option<ObservedWindow>,
     seven_day: Option<ObservedWindow>,
     limit_reached: bool,
+    /// When the window that rejected requests resets. The rejection ends then,
+    /// even if another window is still open. `None` for files written before
+    /// this was recorded, or when the event did not say which window it was.
+    #[serde(default)]
+    limit_resets_at: Option<i64>,
     observed_at: Option<String>,
 }
 
@@ -446,13 +469,39 @@ fn parse_claude_rate_limit_line(line: &str, now: DateTime<Utc>) -> Option<Claude
             .and_then(Value::as_str)
             == Some("rejected")
     };
-    let limit_reached = rejected(Some(info))
-        || rejected(windows.and_then(|windows| windows.get("five_hour")))
-        || rejected(windows.and_then(|windows| windows.get("seven_day")));
+    let five_rejected = rejected(windows.and_then(|windows| windows.get("five_hour")));
+    let seven_rejected = rejected(windows.and_then(|windows| windows.get("seven_day")));
+    let limit_reached = rejected(Some(info)) || five_rejected || seven_rejected;
+    // The rejecting window: a window marked rejected, else the one the event
+    // names in `rateLimitType`, else the event's own `resetsAt`.
+    let named = match info.get("rateLimitType").and_then(Value::as_str) {
+        Some("five_hour") => five_hour,
+        Some("seven_day") => seven_day,
+        _ => None,
+    };
+    let limit_resets_at = if !limit_reached {
+        None
+    } else if five_rejected || seven_rejected {
+        // Both rejected: blocked until the later of the two resets.
+        [
+            five_rejected.then_some(five_hour),
+            seven_rejected.then_some(seven_day),
+        ]
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|window| window.resets_at)
+        .max()
+    } else {
+        named
+            .and_then(|window| window.resets_at)
+            .or_else(|| info.get("resetsAt").and_then(Value::as_i64))
+    };
     Some(ClaudeRateLimits {
         five_hour,
         seven_day,
         limit_reached,
+        limit_resets_at,
         observed_at: Some(now.to_rfc3339()),
     })
 }
@@ -493,7 +542,8 @@ fn merge_claude_rate_limits(
     };
     let event_is_current =
         is_current(five_hour, new.five_hour) && is_current(seven_day, new.seven_day);
-    let limit_changed = event_is_current && new.limit_reached != old.limit_reached;
+    let limit_changed = event_is_current
+        && (new.limit_reached, new.limit_resets_at) != (old.limit_reached, old.limit_resets_at);
     if !windows_changed && !limit_changed {
         return None;
     }
@@ -504,6 +554,11 @@ fn merge_claude_rate_limits(
             new.limit_reached
         } else {
             old.limit_reached
+        },
+        limit_resets_at: if event_is_current {
+            new.limit_resets_at
+        } else {
+            old.limit_resets_at
         },
         observed_at: new.observed_at,
     })
@@ -550,12 +605,16 @@ fn claude_quota_from(limits: &ClaudeRateLimits, now_unix: i64) -> Option<Runtime
     if primary.is_none() && secondary.is_none() {
         return None;
     }
-    // A rejection only holds until the windows it came from reset.
+    // A rejection only holds until the window it came from resets. Without a
+    // recorded window, fall back to holding while any window is still open.
     let limit_reached = limits.limit_reached
-        && [primary.as_ref(), secondary.as_ref()]
-            .into_iter()
-            .flatten()
-            .any(|window| window.resets_at.is_none_or(|at| at > now_unix));
+        && match limits.limit_resets_at {
+            Some(at) => at > now_unix,
+            None => [primary.as_ref(), secondary.as_ref()]
+                .into_iter()
+                .flatten()
+                .any(|window| window.resets_at.is_none_or(|at| at > now_unix)),
+        };
     let severity_percent = compute_severity(
         primary.as_ref(),
         secondary.as_ref(),
@@ -564,6 +623,7 @@ fn claude_quota_from(limits: &ClaudeRateLimits, now_unix: i64) -> Option<Runtime
         now_unix,
     );
     Some(RuntimeQuota {
+        group_fallback: false,
         scope_key: "CLAUDE_CODE".to_string(),
         runner: "CLAUDE_CODE".to_string(),
         model_name: None,
@@ -794,7 +854,9 @@ fn window_exhausted(window: Option<&QuotaWindow>, now_unix: i64) -> bool {
 
 /// One runner-level entry for the default (Gemini) group, plus one per model
 /// whose group differs from it; models in the default group fall back to the
-/// runner-level entry, so the overview shows no duplicate cards.
+/// runner-level entry, so the overview shows no duplicate cards. The
+/// runner-level entry is marked `group_fallback`, so failover never applies
+/// the Gemini limit to a model that has its own group's entry.
 fn agy_quotas_from(
     groups: &[AgyQuotaGroup],
     models: &[String],
@@ -826,6 +888,7 @@ fn agy_quotas_from(
             last_hit_kind: None,
             severity_percent,
             observed_at: Some(fetched_at.to_rfc3339()),
+            group_fallback: model.is_none(),
         }
     };
     let mut quotas: Vec<RuntimeQuota> = default_group
@@ -858,14 +921,26 @@ pub fn agy_quotas(models: &[String]) -> Vec<RuntimeQuota> {
         .unwrap_or_default()
 }
 
-/// Models Antigravity members use, so each gets its own group's quota.
+/// Models Antigravity can run for members, so each gets its own group's
+/// quota: base Antigravity agents, members whose runner override is
+/// Antigravity, and Antigravity targets in members' failover chains.
 async fn antigravity_models(pool: &SqlitePool) -> Vec<String> {
     sqlx::query_scalar::<_, String>(
-        r#"SELECT DISTINCT model FROM (
-               SELECT json_extract(sa.execution_config, '$.model_name') AS model
+        r#"WITH configs AS (
+               SELECT a.runner_type AS base_runner,
+                      CASE WHEN json_valid(sa.execution_config)
+                           THEN sa.execution_config ELSE '{}' END AS config
                FROM chat_session_agents sa
                JOIN chat_agents a ON a.id = sa.agent_id
-               WHERE a.runner_type = 'ANTIGRAVITY'
+           )
+           SELECT DISTINCT model FROM (
+               SELECT json_extract(config, '$.model_name') AS model
+               FROM configs
+               WHERE COALESCE(json_extract(config, '$.runner_type'), base_runner) = 'ANTIGRAVITY'
+               UNION
+               SELECT json_extract(target.value, '$.model_name') AS model
+               FROM configs, json_each(configs.config, '$.failover.chain') AS target
+               WHERE json_extract(target.value, '$.runner_type') = 'ANTIGRAVITY'
                UNION
                SELECT model_name AS model FROM chat_agents WHERE runner_type = 'ANTIGRAVITY'
            )
@@ -930,6 +1005,31 @@ mod tests {
     }
 
     #[test]
+    fn claude_rejection_ends_when_its_own_window_resets() {
+        let now = Utc::now();
+        // The five-hour window rejects while the weekly window stays open.
+        let line = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1000,"rateLimitType":"five_hour","unifiedWindows":{"five_hour":{"utilization":1.0,"resetsAt":1000,"status":"rejected"},"seven_day":{"utilization":0.4,"resetsAt":9000,"status":"allowed"}}}}"#;
+        let limits = parse_claude_rate_limit_line(line, now).unwrap();
+        assert_eq!(limits.limit_resets_at, Some(1000));
+        assert!(claude_quota_from(&limits, 999).unwrap().limit_reached);
+        assert!(!claude_quota_from(&limits, 1001).unwrap().limit_reached);
+
+        // Only the top-level status says rejected: `rateLimitType` names the window.
+        let line = r#"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":9000,"rateLimitType":"seven_day","unifiedWindows":{"five_hour":{"utilization":0.2,"resetsAt":1000},"seven_day":{"utilization":1.0,"resetsAt":9000}}}}"#;
+        let limits = parse_claude_rate_limit_line(line, now).unwrap();
+        assert_eq!(limits.limit_resets_at, Some(9000));
+        assert!(claude_quota_from(&limits, 1001).unwrap().limit_reached);
+
+        // A file written before the field existed keeps the old behaviour.
+        let old: ClaudeRateLimits = serde_json::from_str(
+            r#"{"five_hour":{"used_percent":100.0,"resets_at":1000},"seven_day":{"used_percent":40.0,"resets_at":9000},"limit_reached":true,"observed_at":null}"#,
+        )
+        .unwrap();
+        assert_eq!(old.limit_resets_at, None);
+        assert!(claude_quota_from(&old, 1001).unwrap().limit_reached);
+    }
+
+    #[test]
     fn older_claude_events_never_overwrite_newer_ones() {
         let window = |used: f64, resets: i64| {
             Some(ObservedWindow {
@@ -941,6 +1041,7 @@ mod tests {
             five_hour: five,
             seven_day: seven,
             limit_reached: false,
+            limit_resets_at: None,
             observed_at: None,
         };
         let current = limits(window(40.0, 200), window(30.0, 900));
@@ -1057,6 +1158,111 @@ mod tests {
     }
 
     #[test]
+    fn only_the_runner_level_agy_card_is_a_group_fallback() {
+        let text = r#"{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[
+            {"name":"Gemini Models","buckets":[{"id":"g5","window":"5h","remaining_fraction":0}]},
+            {"name":"Claude and GPT models","buckets":[{"id":"p5","window":"5h","remaining_fraction":1}]}]}}}"#;
+        let groups = parse_agy_usage(text).unwrap();
+        let quotas = agy_quotas_from(
+            &groups,
+            &["claude-opus-5-5".to_string()],
+            Utc::now(),
+            1_796_970_000,
+        );
+        assert!(quotas[0].group_fallback && quotas[0].limit_reached);
+        assert!(!quotas[1].group_fallback && !quotas[1].limit_reached);
+    }
+
+    #[tokio::test]
+    async fn antigravity_models_include_overrides_and_failover_targets() {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        for statement in [
+            "CREATE TABLE chat_agents (id INTEGER PRIMARY KEY, runner_type TEXT NOT NULL, model_name TEXT)",
+            "CREATE TABLE chat_session_agents (agent_id INTEGER NOT NULL, execution_config TEXT NOT NULL DEFAULT '{}')",
+            "INSERT INTO chat_agents VALUES (1, 'ANTIGRAVITY', 'gemini-4-neon'), (2, 'CODEX', 'gpt-5'), (3, 'CODEX', NULL)",
+            r#"INSERT INTO chat_session_agents VALUES
+                (1, '{"model_name":"gemini-4-flash"}'),
+                (2, '{"runner_type":"ANTIGRAVITY","model_name":"claude-sonnet-5-5"}'),
+                (2, '{"failover":{"chain":[{"runner_type":"ANTIGRAVITY","model_name":"claude-opus-5-5"},{"runner_type":"CLAUDE_CODE","model_name":"claude-haiku-5-5"}]}}'),
+                (3, '{"model_name":"gpt-5-mini"}'),
+                (3, 'not json')"#,
+        ] {
+            sqlx::query(statement).execute(&pool).await.unwrap();
+        }
+        let mut models = antigravity_models(&pool).await;
+        models.sort();
+        assert_eq!(
+            models,
+            [
+                "claude-opus-5-5",
+                "claude-sonnet-5-5",
+                "gemini-4-flash",
+                "gemini-4-neon"
+            ]
+        );
+    }
+
+    #[test]
+    fn runner_wide_cooldown_reaches_model_entries() {
+        let now = DateTime::parse_from_rfc3339("2026-12-04T20:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+        let exact = |model: Option<&str>| RuntimeQuota {
+            scope_key: scope_key("ANTIGRAVITY", model),
+            runner: "ANTIGRAVITY".to_string(),
+            model_name: model.map(str::to_string),
+            source: QuotaSource::ExactLocal,
+            plan: None,
+            primary: None,
+            secondary: None,
+            limit_reached: false,
+            learned_samples: 0,
+            cooldown_until: None,
+            last_hit_kind: None,
+            severity_percent: 0.0,
+            observed_at: None,
+            group_fallback: model.is_none(),
+        };
+        let row = |model: Option<&str>, cooldown: Option<String>, samples: i64| RuntimeQuotaState {
+            scope_key: scope_key("ANTIGRAVITY", model),
+            runner: "ANTIGRAVITY".to_string(),
+            model_name: model.map(str::to_string),
+            window_minutes: 300,
+            window_started_at: now.to_rfc3339(),
+            window_tokens: 0,
+            window_turns: 0,
+            learned_token_limit: None,
+            learned_turn_limit: None,
+            sample_count: samples,
+            cooldown_until: cooldown,
+            consecutive_hits: 0,
+            last_hit_kind: Some("rate_limit".to_string()),
+            last_hit_message: None,
+            last_hit_at: None,
+            updated_at: now.to_rfc3339(),
+        };
+        let until = now + chrono::Duration::minutes(30);
+        // The model's own row comes first and has no cooldown; the
+        // runner-wide row's cooldown must still reach the model entry.
+        let states = vec![
+            row(Some("claude-opus-5-5"), None, 3),
+            row(None, Some(until.to_rfc3339()), 1),
+        ];
+        let merged = merge_quotas(
+            vec![exact(None), exact(Some("claude-opus-5-5"))],
+            &states,
+            now,
+        );
+        let model = merged
+            .iter()
+            .find(|q| q.model_name.as_deref() == Some("claude-opus-5-5"))
+            .unwrap();
+        assert!(model.limit_reached);
+        assert_eq!(model.cooldown_until, Some(until.timestamp()));
+        assert_eq!(model.learned_samples, 3);
+    }
+
+    #[test]
     fn reads_the_newest_rate_limit_record() {
         let log = r#"{"timestamp":"2026-11-27T08:00:00Z","type":"event_msg","payload":{"type":"token_count","rate_limits":{"primary":{"used_percent":12.0,"window_minutes":300,"resets_at":100},"secondary":null,"plan_type":"plus","rate_limit_reached_type":null}}}
 {"timestamp":"2026-11-27T09:00:00Z","type":"event_msg","payload":{"type":"agent_message"}}
@@ -1091,6 +1297,7 @@ mod tests {
             .unwrap()
             .with_timezone(&Utc);
         let exact = vec![RuntimeQuota {
+            group_fallback: false,
             scope_key: "CODEX".to_string(),
             runner: "CODEX".to_string(),
             model_name: None,
