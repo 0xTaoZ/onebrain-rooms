@@ -164,9 +164,12 @@ export function WorkspaceFilePreview({
         .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)));
       return;
     }
-    if (!file) return;
+    // A truncated preview holds only the start of the file; saving it under
+    // the file's name would pass it off as the whole file.
+    if (!file || file.truncated) return;
     saveBlob(new Blob([file.content], { type: "text/plain;charset=utf-8" }));
   };
+  const downloadBlocked = !rawUrl && Boolean(file?.truncated);
 
   const iconButton =
     "flex h-6 w-6 items-center justify-center rounded text-[var(--ink-tertiary)] hover:bg-[var(--surface-2)] disabled:opacity-40";
@@ -200,9 +203,13 @@ export function WorkspaceFilePreview({
         <button
           type="button"
           className={iconButton}
-          disabled={!file && !rawUrl}
+          disabled={(!file && !rawUrl) || downloadBlocked}
           onClick={download}
-          title={t("filePreview.download")}
+          title={
+            downloadBlocked
+              ? t("filePreview.downloadTruncated")
+              : t("filePreview.download")
+          }
           aria-label={t("filePreview.download")}
         >
           <Download className="h-3.5 w-3.5" />

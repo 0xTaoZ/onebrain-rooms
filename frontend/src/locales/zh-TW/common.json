@@ -486,6 +486,7 @@
   "filePreview.title": "預覽 {name}",
   "filePreview.copy": "複製內容",
   "filePreview.download": "下載",
+  "filePreview.downloadTruncated": "檔案超過 1 MB，只載入了開頭，無法在這裡下載。請在 Mac 上使用「在 Finder 中顯示」。",
   "filePreview.reveal": "在 Finder 中顯示",
   "filePreview.close": "關閉",
   "filePreview.loading": "載入中…",

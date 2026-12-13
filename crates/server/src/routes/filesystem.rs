@@ -94,9 +94,14 @@ pub struct WorkspaceFileQuery {
     pub workspace_path: Option<String>,
 }
 
-fn prefer_workspace(mut workspace_paths: Vec<String>, preferred: Option<&str>) -> Vec<String> {
+/// Move the workspace a reply came from to the front. Returns whether it is
+/// one of the chat's workspaces, so the lookup can stay inside it.
+fn prefer_workspace(
+    mut workspace_paths: Vec<String>,
+    preferred: Option<&str>,
+) -> (Vec<String>, bool) {
     let Some(preferred) = preferred.map(str::trim).filter(|path| !path.is_empty()) else {
-        return workspace_paths;
+        return (workspace_paths, false);
     };
     if let Some(index) = workspace_paths
         .iter()
@@ -104,8 +109,9 @@ fn prefer_workspace(mut workspace_paths: Vec<String>, preferred: Option<&str>) -
     {
         let path = workspace_paths.remove(index);
         workspace_paths.insert(0, path);
+        return (workspace_paths, true);
     }
-    workspace_paths
+    (workspace_paths, false)
 }
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
@@ -117,9 +123,14 @@ pub struct WorkspaceFileContent {
 
 /// Where a previewed file lives: a canonical workspace root and the file's
 /// path below it, after resolving `..` and symlinks.
+///
+/// With `pinned`, a relative path is looked up only in the first workspace
+/// (the one the reply came from). Without it, a relative path found in more
+/// than one workspace is refused rather than showing one copy at random.
 fn resolve_workspace_file(
     path: &str,
     workspace_paths: &[String],
+    pinned: bool,
 ) -> Result<(PathBuf, PathBuf), String> {
     let trimmed = path.trim();
     if trimmed.is_empty() {
@@ -136,18 +147,38 @@ fn resolve_workspace_file(
         vec![requested.to_path_buf()]
     } else {
         validate_workspace_relative_path(requested)?;
-        roots.iter().map(|root| root.join(requested)).collect()
+        let search = if pinned {
+            &roots[..roots.len().min(1)]
+        } else {
+            &roots[..]
+        };
+        search.iter().map(|root| root.join(requested)).collect()
     };
-    candidates
+    let mut found: Vec<(PathBuf, PathBuf)> = Vec::new();
+    for resolved in candidates
         .iter()
         .filter_map(|candidate| std::fs::canonicalize(candidate).ok())
-        .find_map(|resolved| {
-            roots.iter().find_map(|root| {
-                let relative = resolved.strip_prefix(root).ok()?;
-                (!relative.as_os_str().is_empty()).then(|| (root.clone(), relative.to_path_buf()))
-            })
-        })
-        .ok_or_else(|| "File not found in this chat's workspace".to_string())
+    {
+        let hit = roots.iter().find_map(|root| {
+            let relative = resolved.strip_prefix(root).ok()?;
+            (!relative.as_os_str().is_empty()).then(|| (root.clone(), relative.to_path_buf()))
+        });
+        if let Some(hit) = hit
+            && !found
+                .iter()
+                .any(|(root, relative)| root.join(relative) == hit.0.join(&hit.1))
+        {
+            found.push(hit);
+        }
+    }
+    match found.len() {
+        0 => Err("File not found in this chat's workspace".to_string()),
+        1 => Ok(found.remove(0)),
+        _ => Err(
+            "This path exists in more than one of this chat's workspaces; open it from the reply that mentioned it"
+                .to_string(),
+        ),
+    }
 }
 
 /// Open `relative` below the directory `root` one component at a time, each
@@ -239,7 +270,7 @@ fn read_workspace_text_file(
     path: &str,
     workspace_paths: &[String],
 ) -> Result<WorkspaceFileContent, String> {
-    let (root, relative) = resolve_workspace_file(path, workspace_paths)?;
+    let (root, relative) = resolve_workspace_file(path, workspace_paths, false)?;
     read_resolved_workspace_file(&root, &relative)
 }
 
@@ -334,12 +365,14 @@ async fn authorize_workspace_file(
     let workspace_paths = list_open_workspace_paths(pool, query.session_id)
         .await
         .map_err(|err| ApiError::BadRequest(err.to_string()))?;
-    let workspace_paths = prefer_workspace(workspace_paths, query.workspace_path.as_deref());
+    let (workspace_paths, pinned) =
+        prefer_workspace(workspace_paths, query.workspace_path.as_deref());
     let requested = query.path.clone();
-    let resolved =
-        tokio::task::spawn_blocking(move || resolve_workspace_file(&requested, &workspace_paths))
-            .await
-            .map_err(|err| ApiError::BadRequest(err.to_string()))?;
+    let resolved = tokio::task::spawn_blocking(move || {
+        resolve_workspace_file(&requested, &workspace_paths, pinned)
+    })
+    .await
+    .map_err(|err| ApiError::BadRequest(err.to_string()))?;
     let (root, relative) = match resolved {
         Ok(found) => found,
         Err(message) => return Ok(Err(message)),
@@ -1211,13 +1244,39 @@ mod tests {
         let paths = vec!["/a".to_string(), "/b".to_string()];
         assert_eq!(
             prefer_workspace(paths.clone(), Some("/b")),
-            vec!["/b", "/a"]
+            (vec!["/b".to_string(), "/a".to_string()], true)
         );
         assert_eq!(
             prefer_workspace(paths.clone(), Some("/etc")),
-            vec!["/a", "/b"]
+            (paths.clone(), false)
         );
-        assert_eq!(prefer_workspace(paths, None), vec!["/a", "/b"]);
+        assert_eq!(prefer_workspace(paths.clone(), None), (paths, false));
+    }
+
+    #[test]
+    fn a_path_in_two_workspaces_needs_the_reply_workspace() {
+        let first = tempfile::tempdir().expect("first");
+        let second = tempfile::tempdir().expect("second");
+        for (dir, text) in [(&first, "first"), (&second, "second")] {
+            std::fs::create_dir_all(dir.path().join("docs")).unwrap();
+            std::fs::write(dir.path().join("docs/report.md"), text).unwrap();
+        }
+        std::fs::write(second.path().join("only.md"), "only").unwrap();
+        let roots = vec![
+            first.path().to_string_lossy().to_string(),
+            second.path().to_string_lossy().to_string(),
+        ];
+
+        assert!(resolve_workspace_file("docs/report.md", &roots, false).is_err());
+        assert!(resolve_workspace_file("only.md", &roots, false).is_ok());
+
+        let (pinned_roots, pinned) = prefer_workspace(roots.clone(), Some(&roots[1]));
+        assert!(pinned);
+        let (root, _) = resolve_workspace_file("docs/report.md", &pinned_roots, pinned).unwrap();
+        assert_eq!(root, std::fs::canonicalize(second.path()).unwrap());
+
+        let (pinned_roots, pinned) = prefer_workspace(roots.clone(), Some(&roots[0]));
+        assert!(resolve_workspace_file("only.md", &pinned_roots, pinned).is_err());
     }
 
     #[test]

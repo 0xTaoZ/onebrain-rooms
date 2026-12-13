@@ -486,6 +486,7 @@
   "filePreview.title": "Preview {name}",
   "filePreview.copy": "Copy contents",
   "filePreview.download": "Download",
+  "filePreview.downloadTruncated": "The file is larger than 1 MB, so only its start was loaded and it cannot be downloaded here. Use Show in Finder on the Mac.",
   "filePreview.reveal": "Show in Finder",
   "filePreview.close": "Close",
   "filePreview.loading": "Loading…",
