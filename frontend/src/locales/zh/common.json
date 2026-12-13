@@ -482,5 +482,19 @@
   "message.undoRunForce": "覆盖并撤销",
   "composerChatMode": "聊天",
   "composerWorkMode": "工作：先出计划",
-  "message.handedTo": "交给了"
+  "message.handedTo": "交给了",
+  "filePreview.title": "预览 {name}",
+  "filePreview.copy": "复制内容",
+  "filePreview.download": "下载",
+  "filePreview.reveal": "在 Finder 中显示",
+  "filePreview.close": "关闭",
+  "filePreview.loading": "加载中…",
+  "filePreview.error": "无法打开文件",
+  "filePreview.imageError": "图片无法显示：可能不是这个对话提到过的文件、超过 20 MB，或这个浏览器不支持该格式。",
+  "filePreview.openTab": "在新标签页打开",
+  "filePreview.maximize": "全屏查看",
+  "filePreview.restore": "退出全屏",
+  "filePreview.truncated": "只显示前 1 MB。",
+  "filePreview.copied": "已复制",
+  "filePreview.copyFailed": "复制失败"
 }

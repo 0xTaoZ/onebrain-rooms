@@ -482,5 +482,19 @@
   "message.undoRunForce": "覆蓋並復原",
   "composerChatMode": "聊天",
   "composerWorkMode": "工作：先出計畫",
-  "message.handedTo": "交給了"
+  "message.handedTo": "交給了",
+  "filePreview.title": "預覽 {name}",
+  "filePreview.copy": "複製內容",
+  "filePreview.download": "下載",
+  "filePreview.reveal": "在 Finder 中顯示",
+  "filePreview.close": "關閉",
+  "filePreview.loading": "載入中…",
+  "filePreview.error": "無法開啟檔案",
+  "filePreview.imageError": "圖片無法顯示：可能不是這個對話提過的檔案、超過 20 MB，或這個瀏覽器不支援該格式。",
+  "filePreview.openTab": "在新分頁開啟",
+  "filePreview.maximize": "全螢幕檢視",
+  "filePreview.restore": "結束全螢幕",
+  "filePreview.truncated": "只顯示前 1 MB。",
+  "filePreview.copied": "已複製",
+  "filePreview.copyFailed": "複製失敗"
 }

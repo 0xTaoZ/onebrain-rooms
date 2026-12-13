@@ -144,6 +144,11 @@ html[data-tauri-platform="macos"] .ot-app-scale-viewport {
   height: calc(100vh - 28px);
 }
 
+/* A full-window file preview stays below the title bar's window buttons. */
+html[data-tauri-platform="macos"] .paper-file-preview-full {
+  top: 28px;
+}
+
 html[data-tauri-platform="macos"] .macos-titlebar-drag-region {
   position: fixed;
   z-index: 10000;
