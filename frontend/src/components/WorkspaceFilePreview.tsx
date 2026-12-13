@@ -78,10 +78,10 @@ export function WorkspaceFilePreview({
   // Kept apart from `error`, which hides the preview: a failed download
   // leaves the file shown.
   const [downloadError, setDownloadError] = useState<string | null>(null);
-  // The file shown now, so a download that finishes after the user moved on
-  // reports nothing.
-  const shownPathRef = useRef(path);
-  shownPathRef.current = path;
+  // Bumped whenever the shown file changes (session, workspace or path) and
+  // on unmount, so a download that finishes after that neither saves nor
+  // reports anything, even when the same path comes back (A → B → A).
+  const downloadGenerationRef = useRef(0);
   // Fill the whole window instead of the chat column (PDFs and long files).
   const [maximized, setMaximized] = useState(false);
   /** The server accepted the PDF; only then is it framed. */
@@ -98,6 +98,7 @@ export function WorkspaceFilePreview({
     setFile(null);
     setError(null);
     setDownloadError(null);
+    downloadGenerationRef.current += 1;
     if (isPreviewImagePath(path)) return;
     if (isPreviewPdfPath(path)) {
       // Check first (the server reads only the file's start for this), and
@@ -136,6 +137,13 @@ export function WorkspaceFilePreview({
     };
   }, [sessionId, path, workspacePath]);
 
+  useEffect(
+    () => () => {
+      downloadGenerationRef.current += 1;
+    },
+    [],
+  );
+
   // Escape first leaves the full-window view, then closes the preview:
   // caught before the chat's own Escape handlers (such as leaving the
   // single-round view) and stopped there.
@@ -164,16 +172,17 @@ export function WorkspaceFilePreview({
     if (rawUrl) {
       // Through a blob: a link straight to an inline response may open it
       // in place of the app in the desktop web view instead of saving it.
-      const requestedPath = path;
+      const generation = downloadGenerationRef.current;
+      const current = () => downloadGenerationRef.current === generation;
       setDownloadError(null);
       fetch(rawUrl)
         .then(async (res) => {
           if (!res.ok) throw new Error((await res.text()) || `HTTP ${res.status}`);
           const blob = await res.blob();
-          if (shownPathRef.current === requestedPath) saveBlob(blob);
+          if (current()) saveBlob(blob);
         })
         .catch((err: unknown) => {
-          if (shownPathRef.current !== requestedPath) return;
+          if (!current()) return;
           setDownloadError(err instanceof Error ? err.message : String(err));
         });
       return;

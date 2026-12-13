@@ -402,6 +402,13 @@ fn json_mentions_exact_path(json: &str, path: &str) -> bool {
     serde_json::from_str::<serde_json::Value>(json).is_ok_and(|value| walk(&value, path))
 }
 
+/// A relative path from a reply whose workspace is no longer one of the
+/// chat's: it must not be looked up in the other workspaces instead.
+fn reply_workspace_left_chat(preferred: Option<&str>, pinned: bool, path: &str) -> bool {
+    let named = preferred.is_some_and(|path| !path.trim().is_empty());
+    named && !pinned && !Path::new(path.trim()).is_absolute()
+}
+
 /// The checks every preview passes: the file is inside one of the chat's
 /// workspaces and the chat mentioned its exact path. `Ok(Err(..))` is a
 /// refusal to show the user; `Err(..)` is a server error.
@@ -414,6 +421,11 @@ async fn authorize_workspace_file(
         .map_err(|err| ApiError::BadRequest(err.to_string()))?;
     let (workspace_paths, pinned) =
         prefer_workspace(workspace_paths, query.workspace_path.as_deref());
+    if reply_workspace_left_chat(query.workspace_path.as_deref(), pinned, &query.path) {
+        return Ok(Err(
+            "The reply's workspace is no longer part of this chat".to_string()
+        ));
+    }
     let requested = query.path.clone();
     let resolved = tokio::task::spawn_blocking(move || {
         resolve_workspace_file(&requested, &workspace_paths, pinned)
@@ -1324,6 +1336,37 @@ mod tests {
 
         let (pinned_roots, pinned) = prefer_workspace(roots.clone(), Some(&roots[0]));
         assert!(resolve_workspace_file("only.md", &pinned_roots, pinned).is_err());
+    }
+
+    #[test]
+    fn a_reply_workspace_that_left_the_chat_is_refused() {
+        let roots = vec!["/a".to_string(), "/b".to_string()];
+        let (_, pinned) = prefer_workspace(roots.clone(), Some("/removed"));
+        assert!(!pinned);
+        assert!(reply_workspace_left_chat(
+            Some("/removed"),
+            pinned,
+            "docs/report.md"
+        ));
+        // An absolute path is still checked against the chat's workspaces.
+        assert!(!reply_workspace_left_chat(
+            Some("/removed"),
+            pinned,
+            "/b/docs/report.md"
+        ));
+        // Without a reply workspace, the unique-match search applies.
+        assert!(!reply_workspace_left_chat(None, false, "docs/report.md"));
+        assert!(!reply_workspace_left_chat(
+            Some("  "),
+            false,
+            "docs/report.md"
+        ));
+        let (_, pinned) = prefer_workspace(roots, Some("/a"));
+        assert!(!reply_workspace_left_chat(
+            Some("/a"),
+            pinned,
+            "docs/report.md"
+        ));
     }
 
     #[test]
