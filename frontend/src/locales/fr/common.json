@@ -487,6 +487,8 @@
   "filePreview.copy": "Copier le contenu",
   "filePreview.download": "Télécharger",
   "filePreview.downloadTruncated": "Le fichier dépasse 1 Mo : seul le début a été chargé, il ne peut pas être téléchargé ici. Utilisez Afficher dans le Finder sur le Mac.",
+  "filePreview.downloadNotUtf8": "Ce fichier n’est pas du texte UTF-8 : l’aperçu diffère du fichier et ne peut pas être téléchargé ici. Utilisez Afficher dans le Finder sur le Mac.",
+  "filePreview.downloadError": "Impossible de télécharger le fichier",
   "filePreview.reveal": "Afficher dans le Finder",
   "filePreview.close": "Fermer",
   "filePreview.loading": "Chargement…",

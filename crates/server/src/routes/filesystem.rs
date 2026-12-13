@@ -119,6 +119,8 @@ pub struct WorkspaceFileContent {
     pub path: String,
     pub content: String,
     pub truncated: bool,
+    /// The file is not valid UTF-8, so `content` was changed by decoding.
+    pub lossy: bool,
 }
 
 /// Where a previewed file lives: a canonical workspace root and the file's
@@ -147,12 +149,18 @@ fn resolve_workspace_file(
         vec![requested.to_path_buf()]
     } else {
         validate_workspace_relative_path(requested)?;
-        let search = if pinned {
-            &roots[..roots.len().min(1)]
+        if pinned {
+            // The first listed workspace is the reply's own. If it cannot be
+            // opened, refuse instead of falling back to another workspace.
+            let pinned_root = workspace_paths
+                .first()
+                .map(|root| root.trim())
+                .and_then(|root| std::fs::canonicalize(root).ok())
+                .ok_or_else(|| "The reply's workspace is no longer available".to_string())?;
+            vec![pinned_root.join(requested)]
         } else {
-            &roots[..]
-        };
-        search.iter().map(|root| root.join(requested)).collect()
+            roots.iter().map(|root| root.join(requested)).collect()
+        }
     };
     let mut found: Vec<(PathBuf, PathBuf)> = Vec::new();
     for resolved in candidates
@@ -258,10 +266,13 @@ fn read_resolved_workspace_file(
     if bytes.contains(&0) {
         return Err("Binary files cannot be previewed".to_string());
     }
+    let content = String::from_utf8_lossy(&bytes);
+    let lossy = matches!(content, std::borrow::Cow::Owned(_));
     Ok(WorkspaceFileContent {
         path: root.join(relative).to_string_lossy().into_owned(),
-        content: String::from_utf8_lossy(&bytes).into_owned(),
+        content: content.into_owned(),
         truncated,
+        lossy,
     })
 }
 
@@ -315,11 +326,10 @@ fn mentions_exact_path(text: &str, path: &str) -> bool {
             .next_back()
             .is_none_or(|c| !is_path_char(c));
         let mut rest = text[start + path.len()..].chars();
-        let after_ok = match rest.next() {
-            None => true,
-            Some('.') => rest.next().is_none_or(|c| !is_path_char(c) || c == '.'),
-            Some(c) => !is_path_char(c),
-        };
+        // Periods that end the token are punctuation (`see a.md.` or
+        // `a.md...`); periods followed by more of a name (`a.md..draft`) are
+        // part of a longer name.
+        let after_ok = rest.find(|&c| c != '.').is_none_or(|c| !is_path_char(c));
         before_ok && after_ok
     })
 }
@@ -336,9 +346,6 @@ async fn file_mentioned_in_session(
         let texts = sqlx::query_scalar::<_, String>(
             "SELECT content FROM chat_messages WHERE session_id = ?1 AND instr(content, ?2) > 0 \
              UNION ALL \
-             SELECT CAST(meta AS TEXT) FROM chat_messages \
-              WHERE session_id = ?1 AND instr(CAST(meta AS TEXT), ?2) > 0 \
-             UNION ALL \
              SELECT content FROM chat_work_items WHERE session_id = ?1 AND instr(content, ?2) > 0",
         )
         .bind(session_id)
@@ -351,8 +358,48 @@ async fn file_mentioned_in_session(
         {
             return Ok(true);
         }
+        // Metadata is stored as JSON, where a path such as `docs\report.md`
+        // is escaped. Narrow by the escaped spelling, then check the decoded
+        // string values.
+        let metas = sqlx::query_scalar::<_, String>(
+            "SELECT CAST(meta AS TEXT) FROM chat_messages \
+              WHERE session_id = ?1 AND instr(CAST(meta AS TEXT), ?2) > 0",
+        )
+        .bind(session_id)
+        .bind(json_escaped(candidate))
+        .fetch_all(pool)
+        .await?;
+        if metas
+            .iter()
+            .any(|meta| json_mentions_exact_path(meta, candidate))
+        {
+            return Ok(true);
+        }
     }
     Ok(false)
+}
+
+/// `text` as it appears inside a JSON string, without the quotes.
+fn json_escaped(text: &str) -> String {
+    let quoted = serde_json::to_string(text).unwrap_or_default();
+    quoted
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+        .unwrap_or(&quoted)
+        .to_string()
+}
+
+/// Whether a string value anywhere in the JSON document names exactly `path`.
+fn json_mentions_exact_path(json: &str, path: &str) -> bool {
+    fn walk(value: &serde_json::Value, path: &str) -> bool {
+        match value {
+            serde_json::Value::String(text) => mentions_exact_path(text, path),
+            serde_json::Value::Array(items) => items.iter().any(|item| walk(item, path)),
+            serde_json::Value::Object(map) => map.values().any(|item| walk(item, path)),
+            _ => false,
+        }
+    }
+    serde_json::from_str::<serde_json::Value>(json).is_ok_and(|value| walk(&value, path))
 }
 
 /// The checks every preview passes: the file is inside one of the chat's
@@ -1280,6 +1327,36 @@ mod tests {
     }
 
     #[test]
+    fn a_pinned_workspace_that_is_gone_is_refused() {
+        let kept = tempfile::tempdir().expect("kept");
+        std::fs::create_dir_all(kept.path().join("docs")).unwrap();
+        std::fs::write(kept.path().join("docs/report.md"), "kept").unwrap();
+        let gone = kept.path().join("deleted-workspace");
+        let roots = vec![
+            gone.to_string_lossy().to_string(),
+            kept.path().to_string_lossy().to_string(),
+        ];
+
+        let (pinned_roots, pinned) = prefer_workspace(roots.clone(), Some(&roots[0]));
+        assert!(pinned);
+        assert!(resolve_workspace_file("docs/report.md", &pinned_roots, pinned).is_err());
+    }
+
+    #[test]
+    fn text_that_is_not_utf8_is_marked_lossy() {
+        let workspace = tempfile::tempdir().expect("workspace");
+        std::fs::write(workspace.path().join("utf8.txt"), "caf\u{e9}\n").unwrap();
+        std::fs::write(workspace.path().join("latin1.txt"), b"caf\xe9\n").unwrap();
+        let roots = vec![workspace.path().to_string_lossy().to_string()];
+
+        let utf8 = read_workspace_text_file("utf8.txt", &roots).unwrap();
+        assert!(!utf8.lossy);
+        let latin1 = read_workspace_text_file("latin1.txt", &roots).unwrap();
+        assert!(latin1.lossy);
+        assert!(!latin1.truncated);
+    }
+
+    #[test]
     fn read_workspace_text_file_stays_inside_the_workspace() {
         let workspace = tempfile::tempdir().expect("workspace");
         let outside = tempfile::tempdir().expect("outside");
@@ -1512,6 +1589,20 @@ mod tests {
             "docs/a.md"
         ));
         assert!(!mentions_exact_path("anything", ""));
+        assert!(mentions_exact_path("see report.md...", "report.md"));
+        assert!(!mentions_exact_path("report.md..draft", "report.md"));
+        assert!(!mentions_exact_path("report.md...draft", "report.md"));
+    }
+
+    #[test]
+    fn metadata_mentions_match_decoded_json_strings() {
+        let path = r"docs\report.md";
+        let meta = serde_json::json!({ "artifacts": [{ "path": path }] }).to_string();
+        assert!(!meta.contains(path));
+        assert!(meta.contains(&json_escaped(path)));
+        assert!(json_mentions_exact_path(&meta, path));
+        assert!(!json_mentions_exact_path(&meta, r"docs\report"));
+        assert!(!json_mentions_exact_path("not json", path));
     }
 
     #[test]

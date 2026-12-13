@@ -1039,6 +1039,8 @@ export interface WorkspaceFileContent {
   path: string;
   content: string;
   truncated: boolean;
+  /** The file is not valid UTF-8, so `content` differs from its bytes. */
+  lossy: boolean;
 }
 
 export const filesystemApi = {

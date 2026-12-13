@@ -487,6 +487,8 @@
   "filePreview.copy": "复制内容",
   "filePreview.download": "下载",
   "filePreview.downloadTruncated": "文件超过 1 MB，只加载了开头，无法在此下载。请在 Mac 上使用“在 Finder 中显示”。",
+  "filePreview.downloadNotUtf8": "该文件不是 UTF-8 文本，预览内容与原文件不同，无法在此下载。请在 Mac 上使用“在 Finder 中显示”。",
+  "filePreview.downloadError": "无法下载文件",
   "filePreview.reveal": "在 Finder 中显示",
   "filePreview.close": "关闭",
   "filePreview.loading": "加载中…",

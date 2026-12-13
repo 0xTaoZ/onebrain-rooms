@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   Copy,
@@ -75,6 +75,13 @@ export function WorkspaceFilePreview({
 }) {
   const [file, setFile] = useState<WorkspaceFileContent | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Kept apart from `error`, which hides the preview: a failed download
+  // leaves the file shown.
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+  // The file shown now, so a download that finishes after the user moved on
+  // reports nothing.
+  const shownPathRef = useRef(path);
+  shownPathRef.current = path;
   // Fill the whole window instead of the chat column (PDFs and long files).
   const [maximized, setMaximized] = useState(false);
   /** The server accepted the PDF; only then is it framed. */
@@ -90,6 +97,7 @@ export function WorkspaceFilePreview({
     let cancelled = false;
     setFile(null);
     setError(null);
+    setDownloadError(null);
     if (isPreviewImagePath(path)) return;
     if (isPreviewPdfPath(path)) {
       // Check first (the server reads only the file's start for this), and
@@ -156,20 +164,27 @@ export function WorkspaceFilePreview({
     if (rawUrl) {
       // Through a blob: a link straight to an inline response may open it
       // in place of the app in the desktop web view instead of saving it.
+      const requestedPath = path;
+      setDownloadError(null);
       fetch(rawUrl)
         .then(async (res) => {
           if (!res.ok) throw new Error((await res.text()) || `HTTP ${res.status}`);
-          saveBlob(await res.blob());
+          const blob = await res.blob();
+          if (shownPathRef.current === requestedPath) saveBlob(blob);
         })
-        .catch((err: unknown) => setError(err instanceof Error ? err.message : String(err)));
+        .catch((err: unknown) => {
+          if (shownPathRef.current !== requestedPath) return;
+          setDownloadError(err instanceof Error ? err.message : String(err));
+        });
       return;
     }
-    // A truncated preview holds only the start of the file; saving it under
-    // the file's name would pass it off as the whole file.
-    if (!file || file.truncated) return;
+    // A truncated preview holds only the start of the file, and a file that
+    // is not UTF-8 was changed by decoding; saving either under the file's
+    // name would pass it off as the file itself.
+    if (!file || file.truncated || file.lossy) return;
     saveBlob(new Blob([file.content], { type: "text/plain;charset=utf-8" }));
   };
-  const downloadBlocked = !rawUrl && Boolean(file?.truncated);
+  const downloadBlocked = !rawUrl && Boolean(file?.truncated || file?.lossy);
 
   const iconButton =
     "flex h-6 w-6 items-center justify-center rounded text-[var(--ink-tertiary)] hover:bg-[var(--surface-2)] disabled:opacity-40";
@@ -207,7 +222,7 @@ export function WorkspaceFilePreview({
           onClick={download}
           title={
             downloadBlocked
-              ? t("filePreview.downloadTruncated")
+              ? t(file?.truncated ? "filePreview.downloadTruncated" : "filePreview.downloadNotUtf8")
               : t("filePreview.download")
           }
           aria-label={t("filePreview.download")}
@@ -259,6 +274,11 @@ export function WorkspaceFilePreview({
         </button>
       </header>
       <div className="min-h-0 flex-1 overflow-auto px-4 py-3 text-[var(--ink)]">
+        {downloadError && (
+          <p className="mb-2 text-[12px] text-[var(--danger,#c0392b)]">
+            {t("filePreview.downloadError")}: {downloadError}
+          </p>
+        )}
         {error ? (
           <p className="text-[12px] text-[var(--danger,#c0392b)]">
             {t("filePreview.error")}: {error}
@@ -292,7 +312,7 @@ export function WorkspaceFilePreview({
               </p>
             )}
             {isMarkdownPath(path) ? (
-              <AgentMarkdown content={file.content} />
+              <AgentMarkdown content={file.content} source />
             ) : findCodeLanguage(path) ? (
               <CodeView path={path} content={file.content} />
             ) : (
