@@ -783,7 +783,6 @@ impl ChatRunner {
             if line.is_empty() {
                 continue;
             }
-            crate::services::quota::observe_agent_stdout_line(&line);
             if let Some(usage) = Self::parse_token_usage_from_stdout_line(&line) {
                 *last_token_usage = Some(usage);
             }
@@ -798,9 +797,6 @@ impl ChatRunner {
             return;
         }
         let line = stdout_line_buffer.trim_end_matches(['\n', '\r']);
-        if !line.is_empty() {
-            crate::services::quota::observe_agent_stdout_line(line);
-        }
         if !line.is_empty()
             && let Some(usage) = Self::parse_token_usage_from_stdout_line(line)
         {
