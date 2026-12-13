@@ -509,6 +509,22 @@ mod tests {
     }
 
     #[test]
+    fn default_profiles_allow_all_because_amp_has_no_approval_channel() {
+        // `amp --execute` exits when a tool call needs approval, and OneBrain
+        // cannot answer it, so the default profiles keep allowing everything.
+        let profiles: serde_json::Value =
+            serde_json::from_str(include_str!("../../default_profiles.json")).expect("profiles");
+        let variants = profiles["executors"]["AMP"]
+            .as_object()
+            .expect("AMP profiles");
+        assert!(!variants.is_empty());
+        for (variant, config) in variants {
+            let amp: Amp = serde_json::from_value(config["AMP"].clone()).expect("AMP profile");
+            assert_eq!(amp.dangerously_allow_all, Some(true), "{variant}");
+        }
+    }
+
+    #[test]
     fn amp_rejects_quoted_run_scoped_mcp_flags() {
         for additional_params in [
             vec!["\"--settings-file\" /tmp/ambient.json".to_string()],

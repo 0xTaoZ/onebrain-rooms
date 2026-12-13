@@ -32,6 +32,11 @@ ASSET_URLS=$(printf '%s' "$RELEASE_JSON" \
   | grep -o '"browser_download_url": *"[^"]*"' | sed 's/.*"\(https[^"]*\)"/\1/')
 
 DMG_URL=$(printf '%s\n' "$ASSET_URLS" | grep '\.dmg$' | grep -v -- '-unsigned\.dmg$' | head -1 || true)
+if [[ -z "$DMG_URL" && "${ONEBRAIN_ALLOW_UNSIGNED:-}" == "1" ]]; then
+  # Unsigned builds are published as *-unsigned.dmg; take one only on request.
+  # The checksum and Gatekeeper checks below still apply.
+  DMG_URL=$(printf '%s\n' "$ASSET_URLS" | grep -- '-unsigned\.dmg$' | head -1 || true)
+fi
 if [[ -z "$DMG_URL" ]]; then
   echo "Could not find a macOS installer in that release." >&2
   exit 1
