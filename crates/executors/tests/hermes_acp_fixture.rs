@@ -147,8 +147,8 @@ fn make_hermes_and_env(
     // Keep process-level HOME deterministic so a regression that reintroduces
     // vendor-file discovery cannot read a user's real Hermes configuration.
     let home_guard = HomeIsolationGuard::acquire(&env_info.home);
-    // Hermes refuses workspace-only access, the ACP default, so the trusted
-    // fixtures run with full access.
+    // Hermes refuses workspace-only access, so the trusted fixtures name
+    // full access explicitly instead of relying on the ACP default.
     let mut hermes = Hermes {
         acp: Some(full_access()),
         ..Default::default()

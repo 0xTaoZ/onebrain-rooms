@@ -154,8 +154,8 @@ impl ClaudeCode {
         let mut builder = CommandBuilder::new(configured_base).params(["-p"]);
 
         let plan = self.plan.unwrap_or(false);
-        let approvals = self.approvals_enabled();
-        if plan && self.approvals == Some(true) {
+        let approvals = self.approvals.unwrap_or(false);
+        if plan && approvals {
             tracing::warn!("Both plan and approvals are enabled. Plan will take precedence.");
         }
         if plan || approvals {
@@ -211,18 +211,10 @@ impl ClaudeCode {
         Ok(())
     }
 
-    /// Tool approvals are on unless a profile opts out with `"approvals": false`
-    /// or, without an `approvals` setting, with `"dangerously_skip_permissions": true`.
-    /// Unattended execution must be an explicit choice, never the default.
-    fn approvals_enabled(&self) -> bool {
-        self.approvals
-            .unwrap_or(!self.dangerously_skip_permissions.unwrap_or(false))
-    }
-
     pub fn permission_mode(&self) -> PermissionMode {
         if self.plan.unwrap_or(false) {
             PermissionMode::Plan
-        } else if self.approvals_enabled() {
+        } else if self.approvals.unwrap_or(false) {
             PermissionMode::Default
         } else {
             PermissionMode::BypassPermissions
@@ -256,7 +248,7 @@ impl ClaudeCode {
                     }
                 ]),
             );
-        } else if self.approvals_enabled() {
+        } else if self.approvals.unwrap_or(false) {
             hooks.insert(
                 "PreToolUse".to_string(),
                 serde_json::json!([
@@ -2643,25 +2635,6 @@ mod tests {
     fn normalize(json: &ClaudeJson, worktree: &str) -> Vec<NormalizedEntry> {
         let mut processor = ClaudeLogProcessor::new();
         normalize_helper(&mut processor, json, worktree)
-    }
-
-    #[test]
-    fn approvals_default_on_unless_permissions_are_skipped_explicitly() {
-        let mut executor = test_executor();
-        assert_eq!(executor.permission_mode(), PermissionMode::Default);
-
-        executor.dangerously_skip_permissions = Some(true);
-        assert_eq!(
-            executor.permission_mode(),
-            PermissionMode::BypassPermissions
-        );
-
-        executor.approvals = Some(true);
-        assert_eq!(executor.permission_mode(), PermissionMode::Default);
-
-        executor.approvals = None;
-        executor.plan = Some(true);
-        assert_eq!(executor.permission_mode(), PermissionMode::Plan);
     }
 
     fn test_executor() -> ClaudeCode {

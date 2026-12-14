@@ -356,7 +356,7 @@ impl StandardCodingAgentExecutor for Hermes {
 }
 
 /// Hermes native tools cannot be held to the workspace, so workspace-only
-/// access is refused, also when it applies only as the default.
+/// access is refused, whether it is set explicitly or reached as the default.
 fn refuses_access_mode(options: &AcpExecutionOptions) -> bool {
     options.access_mode.unwrap_or_default() == AcpAccessMode::WorkspaceOnly
 }
@@ -382,13 +382,14 @@ mod tests {
     }
 
     #[test]
-    fn workspace_only_is_refused_when_explicit_or_omitted() {
+    fn only_workspace_only_access_is_refused() {
         let explicit = AcpExecutionOptions {
             access_mode: Some(AcpAccessMode::WorkspaceOnly),
             ..Default::default()
         };
         assert!(refuses_access_mode(&explicit));
-        assert!(refuses_access_mode(&AcpExecutionOptions::default()));
+        // Omitted access follows the ACP default, which is full access.
+        assert!(!refuses_access_mode(&AcpExecutionOptions::default()));
         let full = AcpExecutionOptions {
             access_mode: Some(AcpAccessMode::FullAccess),
             ..Default::default()

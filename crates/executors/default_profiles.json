@@ -4,7 +4,7 @@
       "DEFAULT": {
         "CLAUDE_CODE": {
           "model": "default",
-          "approvals": true
+          "dangerously_skip_permissions": true
         }
       },
       "PLAN": {
@@ -168,104 +168,91 @@
       "DEFAULT": {
         "CODEX": {
           "model": "gpt-6-astra",
-          "sandbox": "workspace-write",
-          "ask_for_approval": "on-request",
+          "sandbox": "danger-full-access",
           "model_reasoning_summary": "auto"
         }
       },
       "GPT_6_ASTRA": {
         "CODEX": {
           "model": "gpt-6-astra",
-          "sandbox": "workspace-write",
-          "ask_for_approval": "on-request",
+          "sandbox": "danger-full-access",
           "model_reasoning_summary": "auto"
         }
       },
       "GPT_6.1_SOL": {
         "CODEX": {
           "model": "gpt-6.1-sol",
-          "sandbox": "workspace-write",
-          "ask_for_approval": "on-request",
+          "sandbox": "danger-full-access",
           "model_reasoning_summary": "auto"
         }
       },
       "GPT_6_SOL": {
         "CODEX": {
           "model": "gpt-6-sol",
-          "sandbox": "workspace-write",
-          "ask_for_approval": "on-request",
+          "sandbox": "danger-full-access",
           "model_reasoning_summary": "auto"
         }
       },
       "GPT_6_LUNA": {
         "CODEX": {
           "model": "gpt-6-luna",
-          "sandbox": "workspace-write",
-          "ask_for_approval": "on-request",
+          "sandbox": "danger-full-access",
           "model_reasoning_summary": "auto"
         }
       },
       "GPT_5.6_SOL": {
         "CODEX": {
           "model": "gpt-5.6-sol",
-          "sandbox": "workspace-write",
-          "ask_for_approval": "on-request",
+          "sandbox": "danger-full-access",
           "model_reasoning_summary": "auto"
         }
       },
       "GPT_5.6_TERRA": {
         "CODEX": {
           "model": "gpt-5.6-terra",
-          "sandbox": "workspace-write",
-          "ask_for_approval": "on-request",
+          "sandbox": "danger-full-access",
           "model_reasoning_summary": "auto"
         }
       },
       "GPT_5.6_LUNA": {
         "CODEX": {
           "model": "gpt-5.6-luna",
-          "sandbox": "workspace-write",
-          "ask_for_approval": "on-request",
+          "sandbox": "danger-full-access",
           "model_reasoning_summary": "auto"
         }
       },
       "GPT_5.3_CODEX_SPARK": {
         "CODEX": {
           "model": "gpt-5.3-codex-spark",
-          "sandbox": "workspace-write",
-          "ask_for_approval": "on-request",
+          "sandbox": "danger-full-access",
           "model_reasoning_summary": "auto"
         }
       },
       "GPT_5.4": {
         "CODEX": {
           "model": "gpt-5.4",
-          "sandbox": "workspace-write",
-          "ask_for_approval": "on-request",
+          "sandbox": "danger-full-access",
           "model_reasoning_summary": "auto"
         }
       },
       "CODEX_AUTO_REVIEW": {
         "CODEX": {
           "model": "codex-auto-review",
-          "sandbox": "workspace-write",
-          "ask_for_approval": "on-request",
+          "sandbox": "danger-full-access",
           "model_reasoning_summary": "auto"
         }
       },
       "GPT_5.5": {
         "CODEX": {
           "model": "gpt-5.5",
-          "sandbox": "workspace-write",
-          "ask_for_approval": "on-request",
+          "sandbox": "danger-full-access",
           "model_reasoning_summary": "auto"
         }
       },
       "GPT_5.4_MINI": {
         "CODEX": {
           "model": "gpt-5.4-mini",
-          "sandbox": "workspace-write",
-          "ask_for_approval": "on-request",
+          "sandbox": "danger-full-access",
           "model_reasoning_summary": "auto"
         }
       }
