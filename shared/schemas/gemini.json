@@ -33,14 +33,25 @@
       ],
       "properties": {
         "access_mode": {
-          "type": [
-            "string",
-            "null"
-          ],
-          "enum": [
-            "workspace_only",
-            "full_access",
-            null
+          "anyOf": [
+            {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "full_access"
+                  ]
+                },
+                {
+                  "description": "Default: agents stay inside the workspace unless the member is\nexplicitly switched to full access.",
+                  "type": "string",
+                  "const": "workspace_only"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "approval_mode": {
