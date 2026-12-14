@@ -6,6 +6,11 @@ import { openExternalUrlInDesktop } from "@/lib/openExternalUrl";
 interface AgentMarkdownProps {
   content: string;
   fontSize?: number;
+  /**
+   * Render a Markdown file as written: no recipients are taken off the start
+   * and nothing is trimmed, so a leading indented code block stays one.
+   */
+  source?: boolean;
 }
 
 interface AgentMarkdownParts {
@@ -428,11 +433,14 @@ const markdownComponents: Components = {
 export const AgentMarkdown: React.FC<AgentMarkdownProps> = ({
   content,
   fontSize = 14,
+  source = false,
 }) => {
   const parts = useMemo(() => {
-    const extracted = extractAgentMarkdownParts(content);
+    const extracted: AgentMarkdownParts = source
+      ? { mentions: [], markdown: content }
+      : extractAgentMarkdownParts(content);
     return { ...extracted, markdown: cjkFriendlyEmphasis(extracted.markdown) };
-  }, [content]);
+  }, [content, source]);
   const markdownStyle = useMemo<CSSProperties>(
     () => ({ fontSize: `${fontSize}px` }),
     [fontSize],

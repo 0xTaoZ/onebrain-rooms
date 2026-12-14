@@ -482,5 +482,22 @@
   "message.undoRunForce": "Écraser et annuler",
   "composerChatMode": "Discussion",
   "composerWorkMode": "Travail : plan d'abord",
-  "message.handedTo": "transmis à"
+  "message.handedTo": "transmis à",
+  "filePreview.title": "Aperçu de {name}",
+  "filePreview.copy": "Copier le contenu",
+  "filePreview.download": "Télécharger",
+  "filePreview.downloadTruncated": "Le fichier dépasse 1 Mo : seul le début a été chargé, il ne peut pas être téléchargé ici. Utilisez Afficher dans le Finder sur le Mac.",
+  "filePreview.downloadNotUtf8": "Ce fichier n’est pas du texte UTF-8 : l’aperçu diffère du fichier et ne peut pas être téléchargé ici. Utilisez Afficher dans le Finder sur le Mac.",
+  "filePreview.downloadError": "Impossible de télécharger le fichier",
+  "filePreview.reveal": "Afficher dans le Finder",
+  "filePreview.close": "Fermer",
+  "filePreview.loading": "Chargement…",
+  "filePreview.error": "Impossible d’ouvrir le fichier",
+  "filePreview.imageError": "Impossible d’afficher l’image. Elle n’a peut-être pas été mentionnée dans cette conversation, dépasse 20 Mo ou utilise un format que ce navigateur ne prend pas en charge.",
+  "filePreview.openTab": "Ouvrir dans un nouvel onglet",
+  "filePreview.maximize": "Plein écran",
+  "filePreview.restore": "Quitter le plein écran",
+  "filePreview.truncated": "Seul le premier Mo est affiché.",
+  "filePreview.copied": "Copié",
+  "filePreview.copyFailed": "Copie impossible"
 }

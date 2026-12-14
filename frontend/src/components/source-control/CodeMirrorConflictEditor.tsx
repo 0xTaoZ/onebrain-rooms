@@ -6,7 +6,7 @@ import React, {
   useState,
 } from 'react';
 import type { Extension, Range } from '@codemirror/state';
-import { languages } from '@codemirror/language-data';
+import { useCodeLanguage } from '@/lib/useCodeLanguage';
 import { Decoration, EditorView, WidgetType } from '@codemirror/view';
 import CodeMirror from '@uiw/react-codemirror';
 import { ArrowDown, ArrowUp } from 'lucide-react';
@@ -763,39 +763,6 @@ const conflictEditorTheme = EditorView.theme({
       'inset 1px 0 var(--merge-conflict-accepted-border), inset -1px 0 var(--merge-conflict-accepted-border), inset 0 -1px var(--merge-conflict-accepted-border)',
   },
 });
-
-const useCodeLanguage = (path: string): Extension[] => {
-  const [extensions, setExtensions] = useState<Extension[]>([]);
-
-  useEffect(() => {
-    let active = true;
-    const fileName = path.split('/').at(-1) ?? path;
-    const lowerFileName = fileName.toLowerCase();
-    const description = languages.find(
-      (language) =>
-        language.filename?.test(fileName) ||
-        language.extensions.some((extension) =>
-          lowerFileName.endsWith(`.${extension.toLowerCase()}`),
-        ),
-    );
-
-    if (!description) {
-      setExtensions([]);
-      return () => {
-        active = false;
-      };
-    }
-
-    void description.load().then((support) => {
-      if (active) setExtensions([support]);
-    });
-    return () => {
-      active = false;
-    };
-  }, [path]);
-
-  return extensions;
-};
 
 const conflictDecorations = (
   content: string,

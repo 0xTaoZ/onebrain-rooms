@@ -81,6 +81,562 @@ fn filesystem_error_message(operation: &str, error: FilesystemError) -> String {
     }
 }
 
+/// Largest preview a reply's file link returns; longer files are cut here.
+const WORKSPACE_FILE_PREVIEW_BYTES: usize = 1024 * 1024;
+
+#[derive(Debug, Deserialize)]
+pub struct WorkspaceFileQuery {
+    pub session_id: Uuid,
+    pub path: String,
+    /// The workspace the reply came from, tried first. It only reorders the
+    /// chat's own workspaces; a path outside them is ignored.
+    #[serde(default)]
+    pub workspace_path: Option<String>,
+}
+
+/// Move the workspace a reply came from to the front. Returns whether it is
+/// one of the chat's workspaces, so the lookup can stay inside it.
+fn prefer_workspace(
+    mut workspace_paths: Vec<String>,
+    preferred: Option<&str>,
+) -> (Vec<String>, bool) {
+    let Some(preferred) = preferred.map(str::trim).filter(|path| !path.is_empty()) else {
+        return (workspace_paths, false);
+    };
+    if let Some(index) = workspace_paths
+        .iter()
+        .position(|path| path.trim() == preferred)
+    {
+        let path = workspace_paths.remove(index);
+        workspace_paths.insert(0, path);
+        return (workspace_paths, true);
+    }
+    (workspace_paths, false)
+}
+
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct WorkspaceFileContent {
+    pub path: String,
+    pub content: String,
+    pub truncated: bool,
+    /// The file is not valid UTF-8, so `content` was changed by decoding.
+    pub lossy: bool,
+}
+
+/// Where a previewed file lives: a canonical workspace root and the file's
+/// path below it, after resolving `..` and symlinks.
+///
+/// With `pinned`, a relative path is looked up only in the first workspace
+/// (the one the reply came from). Without it, a relative path found in more
+/// than one workspace is refused rather than showing one copy at random.
+fn resolve_workspace_file(
+    path: &str,
+    workspace_paths: &[String],
+    pinned: bool,
+) -> Result<(PathBuf, PathBuf), String> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return Err("Path is required".to_string());
+    }
+    let requested = Path::new(trimmed);
+    let roots: Vec<PathBuf> = workspace_paths
+        .iter()
+        .map(|root| root.trim())
+        .filter(|root| !root.is_empty())
+        .filter_map(|root| std::fs::canonicalize(root).ok())
+        .collect();
+    let candidates: Vec<PathBuf> = if requested.is_absolute() {
+        vec![requested.to_path_buf()]
+    } else {
+        validate_workspace_relative_path(requested)?;
+        if pinned {
+            // The first listed workspace is the reply's own. If it cannot be
+            // opened, refuse instead of falling back to another workspace.
+            let pinned_root = workspace_paths
+                .first()
+                .map(|root| root.trim())
+                .and_then(|root| std::fs::canonicalize(root).ok())
+                .ok_or_else(|| "The reply's workspace is no longer available".to_string())?;
+            vec![pinned_root.join(requested)]
+        } else {
+            roots.iter().map(|root| root.join(requested)).collect()
+        }
+    };
+    let mut found: Vec<(PathBuf, PathBuf)> = Vec::new();
+    for resolved in candidates
+        .iter()
+        .filter_map(|candidate| std::fs::canonicalize(candidate).ok())
+    {
+        let hit = roots.iter().find_map(|root| {
+            let relative = resolved.strip_prefix(root).ok()?;
+            (!relative.as_os_str().is_empty()).then(|| (root.clone(), relative.to_path_buf()))
+        });
+        if let Some(hit) = hit
+            && !found
+                .iter()
+                .any(|(root, relative)| root.join(relative) == hit.0.join(&hit.1))
+        {
+            found.push(hit);
+        }
+    }
+    match found.len() {
+        0 => Err("File not found in this chat's workspace".to_string()),
+        1 => Ok(found.remove(0)),
+        _ => Err(
+            "This path exists in more than one of this chat's workspaces; open it from the reply that mentioned it"
+                .to_string(),
+        ),
+    }
+}
+
+/// Open `relative` below the directory `root` one component at a time, each
+/// opened relative to the directory before it and refusing symlinks. A
+/// directory swapped for a link after the path was checked cannot redirect
+/// the read outside the workspace.
+#[cfg(unix)]
+fn open_beneath(root: &Path, relative: &Path) -> std::io::Result<std::fs::File> {
+    use std::{
+        ffi::{CString, OsStr},
+        os::{
+            fd::{AsRawFd, FromRawFd, OwnedFd},
+            unix::ffi::OsStrExt,
+        },
+    };
+
+    use nix::libc;
+
+    fn open_at(dir: Option<&OwnedFd>, name: &OsStr, flags: i32) -> std::io::Result<OwnedFd> {
+        let name = CString::new(name.as_bytes())
+            .map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+        // SAFETY: `name` is a valid C string and `dir` an open descriptor.
+        let fd = unsafe {
+            match dir {
+                Some(dir) => libc::openat(dir.as_raw_fd(), name.as_ptr(), flags),
+                None => libc::open(name.as_ptr(), flags),
+            }
+        };
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: `fd` was just returned by open/openat and is owned here.
+        Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+    }
+
+    let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    let mut dir = open_at(None, root.as_os_str(), flags | libc::O_DIRECTORY)?;
+    let components: Vec<_> = relative.components().collect();
+    let Some((last, parents)) = components.split_last() else {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    };
+    for component in parents {
+        let Component::Normal(name) = component else {
+            return Err(std::io::ErrorKind::InvalidInput.into());
+        };
+        dir = open_at(Some(&dir), name, flags | libc::O_DIRECTORY)?;
+    }
+    let Component::Normal(name) = last else {
+        return Err(std::io::ErrorKind::InvalidInput.into());
+    };
+    // Non-blocking so a FIFO cannot hang the request.
+    let file = open_at(Some(&dir), name, flags | libc::O_NONBLOCK)?;
+    Ok(std::fs::File::from(file))
+}
+
+#[cfg(not(unix))]
+fn open_beneath(root: &Path, relative: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::File::open(root.join(relative))
+}
+
+fn read_resolved_workspace_file(
+    root: &Path,
+    relative: &Path,
+) -> Result<WorkspaceFileContent, String> {
+    use std::io::Read as _;
+    let file = open_beneath(root, relative).map_err(|_| "Could not open the file".to_string())?;
+    // The type comes from the opened file itself, not from the path.
+    if !file.metadata().map_err(|err| err.to_string())?.is_file() {
+        return Err("Path is not a file".to_string());
+    }
+    let mut bytes = Vec::new();
+    file.take(WORKSPACE_FILE_PREVIEW_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|err| err.to_string())?;
+    let truncated = bytes.len() > WORKSPACE_FILE_PREVIEW_BYTES;
+    bytes.truncate(WORKSPACE_FILE_PREVIEW_BYTES);
+    if bytes.contains(&0) {
+        return Err("Binary files cannot be previewed".to_string());
+    }
+    let content = String::from_utf8_lossy(&bytes);
+    let lossy = matches!(content, std::borrow::Cow::Owned(_));
+    Ok(WorkspaceFileContent {
+        path: root.join(relative).to_string_lossy().into_owned(),
+        content: content.into_owned(),
+        truncated,
+        lossy,
+    })
+}
+
+#[cfg(test)]
+fn read_workspace_text_file(
+    path: &str,
+    workspace_paths: &[String],
+) -> Result<WorkspaceFileContent, String> {
+    let (root, relative) = resolve_workspace_file(path, workspace_paths, false)?;
+    read_resolved_workspace_file(&root, &relative)
+}
+
+/// The ways a reply could have written this file's path.
+#[cfg(test)]
+fn mention_candidates(requested: &str, relative: &Path) -> Vec<String> {
+    mention_candidates_in(requested, relative, None)
+}
+
+/// The spellings under which the chat may have mentioned this file: as
+/// requested, without `./`, relative to its workspace, and as an absolute
+/// path inside that workspace.
+fn mention_candidates_in(requested: &str, relative: &Path, root: Option<&Path>) -> Vec<String> {
+    let mut candidates = vec![
+        requested.trim().to_string(),
+        requested.trim().trim_start_matches("./").to_string(),
+        relative.to_string_lossy().into_owned(),
+    ];
+    if let Some(root) = root {
+        candidates.push(root.join(relative).to_string_lossy().into_owned());
+    }
+    candidates.retain(|candidate| !candidate.is_empty());
+    candidates.dedup();
+    candidates
+}
+
+/// Characters that can continue a path, so a mention of `docs/data.md`
+/// is not a mention of `data.md` or `a.md`, and `.env.example` is not `.env`.
+fn is_path_char(c: char) -> bool {
+    c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | '/' | '\\' | '~')
+}
+
+/// Whether `text` names exactly `path`: every occurrence must start and end
+/// at a path boundary. A trailing `.` that ends a sentence still counts.
+fn mentions_exact_path(text: &str, path: &str) -> bool {
+    if path.is_empty() {
+        return false;
+    }
+    text.match_indices(path).any(|(start, _)| {
+        let before_ok = text[..start]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !is_path_char(c));
+        let mut rest = text[start + path.len()..].chars();
+        // Periods that end the token are punctuation (`see a.md.` or
+        // `a.md...`); periods followed by more of a name (`a.md..draft`) are
+        // part of a longer name.
+        let after_ok = rest.find(|&c| c != '.').is_none_or(|c| !is_path_char(c));
+        before_ok && after_ok
+    })
+}
+
+/// Only files the chat itself mentioned (in a message, its metadata, or a
+/// reported artifact) can be previewed, not every file in its workspaces.
+/// The database narrows the rows; each one must then name the path exactly.
+async fn file_mentioned_in_session(
+    pool: &sqlx::SqlitePool,
+    session_id: Uuid,
+    candidates: &[String],
+) -> Result<bool, sqlx::Error> {
+    for candidate in candidates {
+        let texts = sqlx::query_scalar::<_, String>(
+            "SELECT content FROM chat_messages WHERE session_id = ?1 AND instr(content, ?2) > 0 \
+             UNION ALL \
+             SELECT content FROM chat_work_items WHERE session_id = ?1 AND instr(content, ?2) > 0",
+        )
+        .bind(session_id)
+        .bind(candidate)
+        .fetch_all(pool)
+        .await?;
+        if texts
+            .iter()
+            .any(|text| mentions_exact_path(text, candidate))
+        {
+            return Ok(true);
+        }
+        // Metadata is stored as JSON, where a path such as `docs\report.md`
+        // is escaped. Narrow by the escaped spelling, then check the decoded
+        // string values.
+        let metas = sqlx::query_scalar::<_, String>(
+            "SELECT CAST(meta AS TEXT) FROM chat_messages \
+              WHERE session_id = ?1 AND instr(CAST(meta AS TEXT), ?2) > 0",
+        )
+        .bind(session_id)
+        .bind(json_escaped(candidate))
+        .fetch_all(pool)
+        .await?;
+        if metas
+            .iter()
+            .any(|meta| json_mentions_exact_path(meta, candidate))
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// `text` as it appears inside a JSON string, without the quotes.
+fn json_escaped(text: &str) -> String {
+    let quoted = serde_json::to_string(text).unwrap_or_default();
+    quoted
+        .strip_prefix('"')
+        .and_then(|rest| rest.strip_suffix('"'))
+        .unwrap_or(&quoted)
+        .to_string()
+}
+
+/// Whether a string value anywhere in the JSON document names exactly `path`.
+fn json_mentions_exact_path(json: &str, path: &str) -> bool {
+    fn walk(value: &serde_json::Value, path: &str) -> bool {
+        match value {
+            serde_json::Value::String(text) => mentions_exact_path(text, path),
+            serde_json::Value::Array(items) => items.iter().any(|item| walk(item, path)),
+            serde_json::Value::Object(map) => map.values().any(|item| walk(item, path)),
+            _ => false,
+        }
+    }
+    serde_json::from_str::<serde_json::Value>(json).is_ok_and(|value| walk(&value, path))
+}
+
+/// A relative path from a reply whose workspace is no longer one of the
+/// chat's: it must not be looked up in the other workspaces instead.
+fn reply_workspace_left_chat(preferred: Option<&str>, pinned: bool, path: &str) -> bool {
+    let named = preferred.is_some_and(|path| !path.trim().is_empty());
+    named && !pinned && !Path::new(path.trim()).is_absolute()
+}
+
+/// The checks every preview passes: the file is inside one of the chat's
+/// workspaces and the chat mentioned its exact path. `Ok(Err(..))` is a
+/// refusal to show the user; `Err(..)` is a server error.
+async fn authorize_workspace_file(
+    pool: &sqlx::SqlitePool,
+    query: &WorkspaceFileQuery,
+) -> Result<Result<(PathBuf, PathBuf), String>, ApiError> {
+    let workspace_paths = list_open_workspace_paths(pool, query.session_id)
+        .await
+        .map_err(|err| ApiError::BadRequest(err.to_string()))?;
+    let (workspace_paths, pinned) =
+        prefer_workspace(workspace_paths, query.workspace_path.as_deref());
+    if reply_workspace_left_chat(query.workspace_path.as_deref(), pinned, &query.path) {
+        return Ok(Err(
+            "The reply's workspace is no longer part of this chat".to_string()
+        ));
+    }
+    let requested = query.path.clone();
+    let resolved = tokio::task::spawn_blocking(move || {
+        resolve_workspace_file(&requested, &workspace_paths, pinned)
+    })
+    .await
+    .map_err(|err| ApiError::BadRequest(err.to_string()))?;
+    let (root, relative) = match resolved {
+        Ok(found) => found,
+        Err(message) => return Ok(Err(message)),
+    };
+    let candidates = mention_candidates_in(&query.path, &relative, Some(&root));
+    if !file_mentioned_in_session(pool, query.session_id, &candidates)
+        .await
+        .map_err(|err| ApiError::BadRequest(err.to_string()))?
+    {
+        return Ok(Err(
+            "Only files mentioned in this chat can be previewed".to_string()
+        ));
+    }
+    Ok(Ok((root, relative)))
+}
+
+pub async fn read_workspace_file(
+    State(deployment): State<DeploymentImpl>,
+    Query(query): Query<WorkspaceFileQuery>,
+) -> Result<ResponseJson<ApiResponse<WorkspaceFileContent>>, ApiError> {
+    let (root, relative) = match authorize_workspace_file(&deployment.db().pool, &query).await? {
+        Ok(found) => found,
+        Err(message) => return Ok(ResponseJson(ApiResponse::error(&message))),
+    };
+    let result =
+        tokio::task::spawn_blocking(move || read_resolved_workspace_file(&root, &relative))
+            .await
+            .map_err(|err| ApiError::BadRequest(err.to_string()))?;
+    Ok(ResponseJson(match result {
+        Ok(file) => ApiResponse::success(file),
+        Err(message) => ApiResponse::error(&message),
+    }))
+}
+
+/// Largest image or PDF the preview serves.
+const WORKSPACE_IMAGE_PREVIEW_BYTES: u64 = 20 * 1024 * 1024;
+
+const PDF_TYPE: &str = "application/pdf";
+
+/// The type a raw preview serves, from the file name: images and PDF.
+/// Anything else is refused, so this endpoint never serves pages or scripts.
+fn workspace_image_type(path: &Path) -> Option<&'static str> {
+    let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+    Some(match extension.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "avif" => "image/avif",
+        "bmp" => "image/bmp",
+        "ico" => "image/x-icon",
+        "svg" => "image/svg+xml",
+        "heic" => "image/heic",
+        "heif" => "image/heif",
+        "pdf" => PDF_TYPE,
+        _ => return None,
+    })
+}
+
+/// Whether the bytes really are the image type the extension claims, so a
+/// renamed text or HTML file is refused rather than served as a picture.
+fn image_bytes_match(content_type: &str, bytes: &[u8]) -> bool {
+    let starts = |magic: &[u8]| bytes.starts_with(magic);
+    let ftyp_brand = || (bytes.len() >= 12 && &bytes[4..8] == b"ftyp").then(|| &bytes[8..12]);
+    match content_type {
+        "image/png" => starts(b"\x89PNG\r\n\x1a\n"),
+        "image/jpeg" => starts(b"\xff\xd8\xff"),
+        "image/gif" => starts(b"GIF87a") || starts(b"GIF89a"),
+        "image/webp" => bytes.len() >= 12 && starts(b"RIFF") && &bytes[8..12] == b"WEBP",
+        "image/bmp" => starts(b"BM"),
+        "image/x-icon" => starts(b"\x00\x00\x01\x00"),
+        "image/avif" => ftyp_brand().is_some_and(|brand| brand == b"avif" || brand == b"avis"),
+        "image/heic" | "image/heif" => ftyp_brand().is_some_and(|brand| {
+            matches!(
+                brand,
+                b"heic" | b"heix" | b"hevc" | b"hevx" | b"mif1" | b"msf1"
+            )
+        }),
+        PDF_TYPE => starts(b"%PDF-"),
+        "image/svg+xml" => {
+            let head =
+                String::from_utf8_lossy(&bytes[..bytes.len().min(4096)]).to_ascii_lowercase();
+            head.trim_start_matches('\u{feff}')
+                .trim_start()
+                .starts_with('<')
+                && head.contains("<svg")
+        }
+        _ => false,
+    }
+}
+
+/// Enough of a file's start to check what it is (see `image_bytes_match`).
+const WORKSPACE_IMAGE_HEAD_BYTES: u64 = 4096;
+
+#[cfg(test)]
+fn read_resolved_workspace_image(root: &Path, relative: &Path) -> Result<Vec<u8>, String> {
+    read_workspace_image_bytes(root, relative, false)
+}
+
+/// The file's bytes, or with `head_only` just its start: a HEAD request
+/// checks a file without reading all of it.
+fn read_workspace_image_bytes(
+    root: &Path,
+    relative: &Path,
+    head_only: bool,
+) -> Result<Vec<u8>, String> {
+    use std::io::Read as _;
+    let file = open_beneath(root, relative).map_err(|_| "Could not open the file".to_string())?;
+    let metadata = file.metadata().map_err(|err| err.to_string())?;
+    if !metadata.is_file() {
+        return Err("Path is not a file".to_string());
+    }
+    if metadata.len() > WORKSPACE_IMAGE_PREVIEW_BYTES {
+        return Err("The file is too large to preview".to_string());
+    }
+    let mut bytes = Vec::new();
+    if head_only {
+        file.take(WORKSPACE_IMAGE_HEAD_BYTES)
+            .read_to_end(&mut bytes)
+            .map_err(|err| err.to_string())?;
+        return Ok(bytes);
+    }
+    file.take(WORKSPACE_IMAGE_PREVIEW_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|err| err.to_string())?;
+    if bytes.len() as u64 > WORKSPACE_IMAGE_PREVIEW_BYTES {
+        return Err("The file is too large to preview".to_string());
+    }
+    Ok(bytes)
+}
+
+/// An image a reply mentioned, served under the same checks as text preview
+/// and with the sandboxed headers used for every user or agent file.
+pub async fn read_workspace_image(
+    State(deployment): State<DeploymentImpl>,
+    method: axum::http::Method,
+    Query(query): Query<WorkspaceFileQuery>,
+) -> Result<axum::response::Response, ApiError> {
+    use axum::{http::StatusCode, response::IntoResponse};
+    let refuse = |status: StatusCode, message: String| (status, message).into_response();
+    let head_only = method == axum::http::Method::HEAD;
+    let Some(content_type) = workspace_image_type(Path::new(&query.path)) else {
+        return Ok(refuse(
+            StatusCode::BAD_REQUEST,
+            "Not an image or PDF".to_string(),
+        ));
+    };
+    let (root, relative) = match authorize_workspace_file(&deployment.db().pool, &query).await? {
+        Ok(found) => found,
+        Err(message) => return Ok(refuse(StatusCode::FORBIDDEN, message)),
+    };
+    let name = relative
+        .file_name()
+        .map(|name| name.to_string_lossy().replace(['"', '\\', '\r', '\n'], "_"))
+        .unwrap_or_else(|| "image".to_string());
+    let bytes = tokio::task::spawn_blocking(move || {
+        read_workspace_image_bytes(&root, &relative, head_only)
+    })
+    .await
+    .map_err(|err| ApiError::BadRequest(err.to_string()))?;
+    let bytes = match bytes {
+        Ok(bytes) => bytes,
+        Err(message) => return Ok(refuse(StatusCode::UNPROCESSABLE_ENTITY, message)),
+    };
+    if !image_bytes_match(content_type, &bytes) {
+        return Ok(refuse(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "The file content does not match its extension".to_string(),
+        ));
+    }
+    pdf_or_image_response(content_type, &name, bytes)
+}
+
+/// Images get the sandboxed policy used for every user or agent file. A PDF
+/// cannot: browsers refuse to run their PDF viewer in a sandboxed document,
+/// so it gets nosniff, may only be framed by this app, and nothing else; the
+/// viewer keeps a PDF's own scripts away from this origin.
+fn pdf_or_image_response(
+    content_type: &str,
+    name: &str,
+    bytes: Vec<u8>,
+) -> Result<axum::response::Response, ApiError> {
+    use axum::http::header;
+    let builder = if content_type == PDF_TYPE {
+        axum::response::Response::builder()
+            .header(header::CONTENT_TYPE, PDF_TYPE)
+            .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+            .header(header::CONTENT_SECURITY_POLICY, "frame-ancestors 'self'")
+            .header(
+                header::CONTENT_DISPOSITION,
+                format!("inline; filename=\"{name}\""),
+            )
+    } else {
+        let serve = crate::routes::untrusted_file::serve_as(Some(content_type));
+        crate::routes::untrusted_file::apply(axum::response::Response::builder(), &serve).header(
+            header::CONTENT_DISPOSITION,
+            crate::routes::untrusted_file::disposition(&serve, name),
+        )
+    };
+    builder
+        .header(header::CACHE_CONTROL, "no-store")
+        .body(axum::body::Body::from(bytes))
+        .map_err(|err| ApiError::BadRequest(err.to_string()))
+}
+
 fn filesystem_error_response<T>(
     operation: &str,
     error: FilesystemError,
@@ -734,11 +1290,371 @@ pub fn router() -> Router<DeploymentImpl> {
         .route("/filesystem/git-repos", get(list_git_repos))
         .route("/filesystem/select-directory", post(select_directory))
         .route("/filesystem/open-in-explorer", post(open_in_explorer))
+        .route("/filesystem/workspace-file", get(read_workspace_file))
+        .route("/filesystem/workspace-image", get(read_workspace_image))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn prefer_workspace_only_reorders_known_workspaces() {
+        let paths = vec!["/a".to_string(), "/b".to_string()];
+        assert_eq!(
+            prefer_workspace(paths.clone(), Some("/b")),
+            (vec!["/b".to_string(), "/a".to_string()], true)
+        );
+        assert_eq!(
+            prefer_workspace(paths.clone(), Some("/etc")),
+            (paths.clone(), false)
+        );
+        assert_eq!(prefer_workspace(paths.clone(), None), (paths, false));
+    }
+
+    #[test]
+    fn a_path_in_two_workspaces_needs_the_reply_workspace() {
+        let first = tempfile::tempdir().expect("first");
+        let second = tempfile::tempdir().expect("second");
+        for (dir, text) in [(&first, "first"), (&second, "second")] {
+            std::fs::create_dir_all(dir.path().join("docs")).unwrap();
+            std::fs::write(dir.path().join("docs/report.md"), text).unwrap();
+        }
+        std::fs::write(second.path().join("only.md"), "only").unwrap();
+        let roots = vec![
+            first.path().to_string_lossy().to_string(),
+            second.path().to_string_lossy().to_string(),
+        ];
+
+        assert!(resolve_workspace_file("docs/report.md", &roots, false).is_err());
+        assert!(resolve_workspace_file("only.md", &roots, false).is_ok());
+
+        let (pinned_roots, pinned) = prefer_workspace(roots.clone(), Some(&roots[1]));
+        assert!(pinned);
+        let (root, _) = resolve_workspace_file("docs/report.md", &pinned_roots, pinned).unwrap();
+        assert_eq!(root, std::fs::canonicalize(second.path()).unwrap());
+
+        let (pinned_roots, pinned) = prefer_workspace(roots.clone(), Some(&roots[0]));
+        assert!(resolve_workspace_file("only.md", &pinned_roots, pinned).is_err());
+    }
+
+    #[test]
+    fn a_reply_workspace_that_left_the_chat_is_refused() {
+        let roots = vec!["/a".to_string(), "/b".to_string()];
+        let (_, pinned) = prefer_workspace(roots.clone(), Some("/removed"));
+        assert!(!pinned);
+        assert!(reply_workspace_left_chat(
+            Some("/removed"),
+            pinned,
+            "docs/report.md"
+        ));
+        // An absolute path is still checked against the chat's workspaces.
+        assert!(!reply_workspace_left_chat(
+            Some("/removed"),
+            pinned,
+            "/b/docs/report.md"
+        ));
+        // Without a reply workspace, the unique-match search applies.
+        assert!(!reply_workspace_left_chat(None, false, "docs/report.md"));
+        assert!(!reply_workspace_left_chat(
+            Some("  "),
+            false,
+            "docs/report.md"
+        ));
+        let (_, pinned) = prefer_workspace(roots, Some("/a"));
+        assert!(!reply_workspace_left_chat(
+            Some("/a"),
+            pinned,
+            "docs/report.md"
+        ));
+    }
+
+    #[test]
+    fn a_pinned_workspace_that_is_gone_is_refused() {
+        let kept = tempfile::tempdir().expect("kept");
+        std::fs::create_dir_all(kept.path().join("docs")).unwrap();
+        std::fs::write(kept.path().join("docs/report.md"), "kept").unwrap();
+        let gone = kept.path().join("deleted-workspace");
+        let roots = vec![
+            gone.to_string_lossy().to_string(),
+            kept.path().to_string_lossy().to_string(),
+        ];
+
+        let (pinned_roots, pinned) = prefer_workspace(roots.clone(), Some(&roots[0]));
+        assert!(pinned);
+        assert!(resolve_workspace_file("docs/report.md", &pinned_roots, pinned).is_err());
+    }
+
+    #[test]
+    fn text_that_is_not_utf8_is_marked_lossy() {
+        let workspace = tempfile::tempdir().expect("workspace");
+        std::fs::write(workspace.path().join("utf8.txt"), "caf\u{e9}\n").unwrap();
+        std::fs::write(workspace.path().join("latin1.txt"), b"caf\xe9\n").unwrap();
+        let roots = vec![workspace.path().to_string_lossy().to_string()];
+
+        let utf8 = read_workspace_text_file("utf8.txt", &roots).unwrap();
+        assert!(!utf8.lossy);
+        let latin1 = read_workspace_text_file("latin1.txt", &roots).unwrap();
+        assert!(latin1.lossy);
+        assert!(!latin1.truncated);
+    }
+
+    #[test]
+    fn read_workspace_text_file_stays_inside_the_workspace() {
+        let workspace = tempfile::tempdir().expect("workspace");
+        let outside = tempfile::tempdir().expect("outside");
+        std::fs::create_dir_all(workspace.path().join("docs")).unwrap();
+        std::fs::write(workspace.path().join("docs/report.md"), "# 報告").unwrap();
+        std::fs::write(outside.path().join("secret.txt"), "no").unwrap();
+        let roots = vec![workspace.path().to_string_lossy().to_string()];
+
+        let file = read_workspace_text_file("docs/report.md", &roots).expect("read");
+        assert_eq!(file.content, "# 報告");
+        assert!(!file.truncated);
+
+        let absolute = workspace.path().join("docs/report.md");
+        assert!(read_workspace_text_file(&absolute.to_string_lossy(), &roots).is_ok());
+
+        let escape = outside.path().join("secret.txt");
+        assert!(read_workspace_text_file(&escape.to_string_lossy(), &roots).is_err());
+        assert!(read_workspace_text_file("../secret.txt", &roots).is_err());
+        assert!(read_workspace_text_file("docs", &roots).is_err());
+        assert!(read_workspace_text_file("docs/report.md", &[]).is_err());
+
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&escape, workspace.path().join("link.txt")).unwrap();
+            assert!(read_workspace_text_file("link.txt", &roots).is_err());
+        }
+
+        std::fs::write(workspace.path().join("blob.bin"), [1u8, 0, 2]).unwrap();
+        assert!(read_workspace_text_file("blob.bin", &roots).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn open_beneath_refuses_a_directory_swapped_for_a_link() {
+        let workspace = tempfile::tempdir().expect("workspace");
+        let outside = tempfile::tempdir().expect("outside");
+        std::fs::write(outside.path().join("report.md"), "outside").unwrap();
+        let root = std::fs::canonicalize(workspace.path()).unwrap();
+        // "docs" passed the check as a directory, then became a link out.
+        std::os::unix::fs::symlink(outside.path(), root.join("docs")).unwrap();
+        assert!(read_resolved_workspace_file(&root, Path::new("docs/report.md")).is_err());
+        std::os::unix::fs::symlink(outside.path().join("report.md"), root.join("x.md")).unwrap();
+        assert!(read_resolved_workspace_file(&root, Path::new("x.md")).is_err());
+    }
+
+    #[tokio::test]
+    async fn only_files_the_chat_mentioned_pass() {
+        let pool = sqlx::SqlitePool::connect("sqlite::memory:").await.unwrap();
+        sqlx::query("CREATE TABLE chat_messages (session_id BLOB, content TEXT, meta TEXT)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("CREATE TABLE chat_work_items (session_id BLOB, content TEXT)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let session = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        sqlx::query("INSERT INTO chat_messages VALUES (?1, ?2, '{}'), (?3, ?4, '{}')")
+            .bind(session)
+            .bind(r#"[{"type":"artifact","content":["docs/report.md"]}]"#)
+            .bind(other)
+            .bind("see .env")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let seen = |path: &str| mention_candidates(path, Path::new(path));
+        assert!(
+            file_mentioned_in_session(&pool, session, &seen("docs/report.md"))
+                .await
+                .unwrap()
+        );
+        sqlx::query("INSERT INTO chat_work_items VALUES (?1, ?2)")
+            .bind(session)
+            .bind(r#"["src/lib.rs"]"#)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(
+            file_mentioned_in_session(&pool, session, &seen("src/lib.rs"))
+                .await
+                .unwrap()
+        );
+        assert!(
+            !file_mentioned_in_session(&pool, session, &seen(".env"))
+                .await
+                .unwrap()
+        );
+        // A longer name that merely contains the path is not a mention.
+        sqlx::query("INSERT INTO chat_messages VALUES (?1, ?2, '{}')")
+            .bind(session)
+            .bind("see docs/data.md and config/.env.example")
+            .execute(&pool)
+            .await
+            .unwrap();
+        for unmentioned in ["a.md", "data.md", ".env", "config/.env"] {
+            assert!(
+                !file_mentioned_in_session(&pool, session, &seen(unmentioned))
+                    .await
+                    .unwrap(),
+                "{unmentioned}"
+            );
+        }
+        assert!(
+            file_mentioned_in_session(&pool, session, &seen("docs/data.md"))
+                .await
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn only_image_files_are_served_as_images() {
+        assert_eq!(
+            workspace_image_type(Path::new("shots/a.PNG")),
+            Some("image/png")
+        );
+        assert_eq!(
+            workspace_image_type(Path::new("a.jpeg")),
+            Some("image/jpeg")
+        );
+        assert_eq!(
+            workspace_image_type(Path::new("logo.svg")),
+            Some("image/svg+xml")
+        );
+        assert_eq!(
+            workspace_image_type(Path::new("report.PDF")),
+            Some(PDF_TYPE)
+        );
+        assert_eq!(workspace_image_type(Path::new("page.html")), None);
+        assert_eq!(workspace_image_type(Path::new(".env")), None);
+        assert_eq!(workspace_image_type(Path::new("noext")), None);
+    }
+
+    #[test]
+    fn pdf_is_served_inline_without_the_sandbox_and_images_keep_it() {
+        let pdf = pdf_or_image_response(PDF_TYPE, "r.pdf", b"%PDF-1.7".to_vec()).unwrap();
+        let headers = pdf.headers();
+        assert_eq!(headers["content-type"], PDF_TYPE);
+        assert_eq!(headers["x-content-type-options"], "nosniff");
+        assert_eq!(headers["content-security-policy"], "frame-ancestors 'self'");
+        assert!(
+            headers["content-disposition"]
+                .to_str()
+                .unwrap()
+                .starts_with("inline")
+        );
+        let png = pdf_or_image_response("image/png", "a.png", vec![]).unwrap();
+        assert!(
+            png.headers()["content-security-policy"]
+                .to_str()
+                .unwrap()
+                .starts_with("sandbox")
+        );
+    }
+
+    #[test]
+    fn image_bytes_must_match_the_extension() {
+        assert!(image_bytes_match("image/png", b"\x89PNG\r\n\x1a\nrest"));
+        assert!(image_bytes_match("image/jpeg", b"\xff\xd8\xff\xe0"));
+        assert!(image_bytes_match("image/gif", b"GIF89a..."));
+        assert!(image_bytes_match(
+            "image/webp",
+            b"RIFF\x00\x00\x00\x00WEBPVP8 "
+        ));
+        assert!(image_bytes_match("image/avif", b"\x00\x00\x00\x1cftypavif"));
+        assert!(image_bytes_match(
+            "image/svg+xml",
+            b"<?xml version=\"1.0\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\"/>"
+        ));
+        // A renamed HTML page, an empty file or a truncated header is refused.
+        assert!(!image_bytes_match(
+            "image/png",
+            b"<html><script>alert(1)</script>"
+        ));
+        assert!(!image_bytes_match("image/png", b""));
+        assert!(!image_bytes_match("image/webp", b"RIFF"));
+        assert!(!image_bytes_match(
+            "image/svg+xml",
+            b"<html><body>not svg</body></html>"
+        ));
+        assert!(!image_bytes_match("image/jpeg", b"\x89PNG\r\n\x1a\n"));
+        assert!(image_bytes_match(PDF_TYPE, b"%PDF-1.7\n"));
+        assert!(!image_bytes_match(PDF_TYPE, b"<html>%PDF-</html>"));
+    }
+
+    #[test]
+    fn image_reads_stay_beneath_the_workspace_and_under_the_limit() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("a.png"), [0x89, b'P', b'N', b'G', 0]).unwrap();
+        assert_eq!(
+            read_resolved_workspace_image(root.path(), Path::new("a.png")).unwrap(),
+            vec![0x89, b'P', b'N', b'G', 0]
+        );
+        assert!(read_resolved_workspace_image(root.path(), Path::new("missing.png")).is_err());
+        let big = std::fs::File::create(root.path().join("big.png")).unwrap();
+        big.set_len(WORKSPACE_IMAGE_PREVIEW_BYTES + 1).unwrap();
+        assert!(read_resolved_workspace_image(root.path(), Path::new("big.png")).is_err());
+    }
+
+    #[test]
+    fn a_head_check_reads_only_the_start_but_keeps_every_refusal() {
+        let root = tempfile::tempdir().unwrap();
+        let mut pdf = b"%PDF-1.7\n".to_vec();
+        pdf.resize(1_000_000, b' ');
+        std::fs::write(root.path().join("a.pdf"), &pdf).unwrap();
+        let head = read_workspace_image_bytes(root.path(), Path::new("a.pdf"), true).unwrap();
+        assert_eq!(head.len() as u64, WORKSPACE_IMAGE_HEAD_BYTES);
+        assert!(image_bytes_match(PDF_TYPE, &head));
+        std::fs::write(root.path().join("fake.pdf"), b"<html></html>").unwrap();
+        let fake = read_workspace_image_bytes(root.path(), Path::new("fake.pdf"), true).unwrap();
+        assert!(!image_bytes_match(PDF_TYPE, &fake));
+        let big = std::fs::File::create(root.path().join("big.pdf")).unwrap();
+        big.set_len(WORKSPACE_IMAGE_PREVIEW_BYTES + 1).unwrap();
+        assert!(read_workspace_image_bytes(root.path(), Path::new("big.pdf"), true).is_err());
+        assert!(read_workspace_image_bytes(root.path(), Path::new("../x.pdf"), true).is_err());
+    }
+
+    #[test]
+    fn exact_path_mentions_respect_boundaries() {
+        assert!(mentions_exact_path("see `docs/a.md`.", "docs/a.md"));
+        assert!(mentions_exact_path("docs/a.md:12 has it", "docs/a.md"));
+        assert!(mentions_exact_path(r#"["docs/a.md"]"#, "docs/a.md"));
+        assert!(mentions_exact_path("(docs/a.md)", "docs/a.md"));
+        assert!(!mentions_exact_path("docs/a.md.bak", "docs/a.md"));
+        assert!(!mentions_exact_path("old/docs/a.md", "docs/a.md"));
+        assert!(!mentions_exact_path("mydocs/a.md", "docs/a.md"));
+        assert!(!mentions_exact_path(".env.local", ".env"));
+        assert!(mentions_exact_path(
+            "old/docs/a.md and docs/a.md",
+            "docs/a.md"
+        ));
+        assert!(!mentions_exact_path("anything", ""));
+        assert!(mentions_exact_path("see report.md...", "report.md"));
+        assert!(!mentions_exact_path("report.md..draft", "report.md"));
+        assert!(!mentions_exact_path("report.md...draft", "report.md"));
+    }
+
+    #[test]
+    fn metadata_mentions_match_decoded_json_strings() {
+        let path = r"docs\report.md";
+        let meta = serde_json::json!({ "artifacts": [{ "path": path }] }).to_string();
+        assert!(!meta.contains(path));
+        assert!(meta.contains(&json_escaped(path)));
+        assert!(json_mentions_exact_path(&meta, path));
+        assert!(!json_mentions_exact_path(&meta, r"docs\report"));
+        assert!(!json_mentions_exact_path("not json", path));
+    }
+
+    #[test]
+    fn mention_candidates_cover_relative_and_dotted_forms() {
+        assert_eq!(
+            mention_candidates("./docs/a.md", Path::new("docs/a.md")),
+            vec!["./docs/a.md", "docs/a.md"]
+        );
+    }
 
     #[test]
     fn resolve_open_target_path_keeps_absolute_path() {

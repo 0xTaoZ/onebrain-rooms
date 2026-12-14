@@ -482,5 +482,22 @@
   "message.undoRunForce": "덮어쓰고 되돌리기",
   "composerChatMode": "채팅",
   "composerWorkMode": "작업: 먼저 계획",
-  "message.handedTo": "넘김:"
+  "message.handedTo": "넘김:",
+  "filePreview.title": "{name} 미리보기",
+  "filePreview.copy": "내용 복사",
+  "filePreview.download": "다운로드",
+  "filePreview.downloadTruncated": "1MB가 넘는 파일이라 앞부분만 불러왔으므로 여기서는 다운로드할 수 없습니다. Mac에서 Finder에서 보기를 사용하세요.",
+  "filePreview.downloadNotUtf8": "이 파일은 UTF-8 텍스트가 아니어서 미리보기가 원본과 다르므로 여기서 다운로드할 수 없습니다. Mac에서 Finder에서 보기를 사용하세요.",
+  "filePreview.downloadError": "파일을 다운로드할 수 없습니다",
+  "filePreview.reveal": "Finder에서 보기",
+  "filePreview.close": "닫기",
+  "filePreview.loading": "불러오는 중…",
+  "filePreview.error": "파일을 열 수 없습니다",
+  "filePreview.imageError": "이미지를 표시할 수 없습니다. 이 대화에서 언급되지 않은 파일이거나 20MB를 넘거나 이 브라우저가 지원하지 않는 형식일 수 있습니다.",
+  "filePreview.openTab": "새 탭에서 열기",
+  "filePreview.maximize": "창 전체로 보기",
+  "filePreview.restore": "원래 크기로",
+  "filePreview.truncated": "처음 1MB만 표시합니다.",
+  "filePreview.copied": "복사했습니다",
+  "filePreview.copyFailed": "복사하지 못했습니다"
 }

@@ -482,5 +482,22 @@
   "message.undoRunForce": "Sobrescribir y deshacer",
   "composerChatMode": "Chat",
   "composerWorkMode": "Trabajo: primero el plan",
-  "message.handedTo": "pasado a"
+  "message.handedTo": "pasado a",
+  "filePreview.title": "Vista previa de {name}",
+  "filePreview.copy": "Copiar contenido",
+  "filePreview.download": "Descargar",
+  "filePreview.downloadTruncated": "El archivo supera 1 MB: solo se cargó el principio y no se puede descargar aquí. Usa Mostrar en Finder en el Mac.",
+  "filePreview.downloadNotUtf8": "Este archivo no es texto UTF-8, así que la vista previa difiere del archivo y no se puede descargar aquí. Usa Mostrar en Finder en el Mac.",
+  "filePreview.downloadError": "No se pudo descargar el archivo",
+  "filePreview.reveal": "Mostrar en Finder",
+  "filePreview.close": "Cerrar",
+  "filePreview.loading": "Cargando…",
+  "filePreview.error": "No se pudo abrir el archivo",
+  "filePreview.imageError": "No se pudo mostrar la imagen. Puede que no se haya mencionado en este chat, que supere los 20 MB o que este navegador no admita el formato.",
+  "filePreview.openTab": "Abrir en una pestaña nueva",
+  "filePreview.maximize": "Pantalla completa",
+  "filePreview.restore": "Salir de pantalla completa",
+  "filePreview.truncated": "Solo se muestra el primer MB.",
+  "filePreview.copied": "Copiado",
+  "filePreview.copyFailed": "No se pudo copiar"
 }

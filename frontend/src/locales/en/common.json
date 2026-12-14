@@ -482,5 +482,22 @@
   "message.undoRunForce": "Overwrite and undo",
   "composerChatMode": "Chat",
   "composerWorkMode": "Work: plan first",
-  "message.handedTo": "handed to"
+  "message.handedTo": "handed to",
+  "filePreview.title": "Preview {name}",
+  "filePreview.copy": "Copy contents",
+  "filePreview.download": "Download",
+  "filePreview.downloadTruncated": "The file is larger than 1 MB, so only its start was loaded and it cannot be downloaded here. Use Show in Finder on the Mac.",
+  "filePreview.downloadNotUtf8": "The file is not UTF-8 text, so the preview differs from it and cannot be downloaded here. Use Show in Finder on the Mac.",
+  "filePreview.downloadError": "Could not download the file",
+  "filePreview.reveal": "Show in Finder",
+  "filePreview.close": "Close",
+  "filePreview.loading": "Loading…",
+  "filePreview.error": "Could not open the file",
+  "filePreview.imageError": "The image could not be shown. It may not be mentioned in this chat, be larger than 20 MB, or use a format this browser cannot display.",
+  "filePreview.openTab": "Open in a new tab",
+  "filePreview.maximize": "Fill window",
+  "filePreview.restore": "Exit full window",
+  "filePreview.truncated": "Only the first 1 MB is shown.",
+  "filePreview.copied": "Copied",
+  "filePreview.copyFailed": "Could not copy"
 }

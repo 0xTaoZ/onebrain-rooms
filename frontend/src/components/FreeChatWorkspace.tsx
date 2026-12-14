@@ -1,6 +1,8 @@
 import { resolveUserMessageMentions } from "@/lib/userMessageRouting";
 import { modelDiffers } from "@/lib/mappers";
 import { PaperChatHeader } from "@/components/PaperChatHeader";
+import { WorkspaceFilePreview } from "@/components/WorkspaceFilePreview";
+import { isLocalDesktopOrigin } from "@/lib/lanApi";
 import { runtimeModelLabel } from "@/lib/runtimeModelLabel";
 import { AgentCharacterAvatar } from "@/components/AgentCharacterAvatar";
 import { NeedsAckError } from "@/lib/chatQueueApi";
@@ -1302,6 +1304,23 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
     [activeSessionId, currentWorkspacePath, showToast],
   );
 
+  // Files a reply mentioned without a diff open in an in-chat preview, which
+  // also works from a phone over remote access.
+  // Each preview remembers the chat it was opened from, so a slow lookup
+  // that answers after the reader switched chats shows nothing.
+  const [previewFile, setPreviewFile] = useState<{
+    sessionId: string | null;
+    path: string;
+    workspacePath?: string | null;
+  } | null>(null);
+  useEffect(() => setPreviewFile(null), [activeSessionId]);
+  const previewArtifact = useCallback(
+    (path: string, workspacePath?: string | null) =>
+      setPreviewFile({ sessionId: activeSessionId, path, workspacePath }),
+    [activeSessionId],
+  );
+  const closePreview = useCallback(() => setPreviewFile(null), []);
+
   const handleOpenArtifact = useCallback(
     (file: AgentFileRow) => {
       const path = file.path;
@@ -1310,7 +1329,7 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
         file.supplementary ||
         file.hasDiff === false
       ) {
-        openArtifactInExplorer(path, file.workspacePath);
+        previewArtifact(path, file.workspacePath);
         return;
       }
 
@@ -1341,20 +1360,20 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
                 normalizeArtifactPath(path),
             );
             if (!match || !openRunDiff(match)) {
-              openArtifactInExplorer(path, file.workspacePath);
+              previewArtifact(path, file.workspacePath);
             }
           })
           .catch(() => {
-            openArtifactInExplorer(path, file.workspacePath);
+            previewArtifact(path, file.workspacePath);
           });
         return;
       }
-      openArtifactInExplorer(path, file.workspacePath);
+      previewArtifact(path, file.workspacePath);
     },
     [
       onOpenDiffTab,
       activeSessionId,
-      openArtifactInExplorer,
+      previewArtifact,
     ],
   );
 
@@ -2030,6 +2049,29 @@ export const FreeChatWorkspace: React.FC<FreeChatWorkspaceProps> = ({
             ))}
             <div ref={chatEndRef} />
           </ScrollArea>
+          {previewFile &&
+            activeSessionId &&
+            previewFile.sessionId === activeSessionId && (
+            <WorkspaceFilePreview
+              sessionId={activeSessionId}
+              path={previewFile.path}
+              workspacePath={previewFile.workspacePath}
+              t={t}
+              onClose={closePreview}
+              onReveal={
+                isLocalDesktopOrigin()
+                  ? () =>
+                      openArtifactInExplorer(
+                        previewFile.path,
+                        previewFile.workspacePath,
+                      )
+                  : undefined
+              }
+              onCopied={(ok) =>
+                showToast(ok ? t("filePreview.copied") : t("filePreview.copyFailed"))
+              }
+            />
+          )}
           </div>
 
           <FreeChatApprovalTray
