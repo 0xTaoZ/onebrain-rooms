@@ -2,7 +2,7 @@ cask "onebrain" do
   arch arm: "aarch64"
 
   version "0.2.3"
-  sha256 :no_check
+  sha256 "9872c1d670680d733fe224da62051e74061e14ec33859873b88901a9b16ea5f3"
 
   url "https://github.com/0xTaoZ/onebrain-rooms/releases/download/v#{version}/OneBrain_#{version}_#{arch}.dmg"
   name "OneBrain"

@@ -13,7 +13,7 @@ use super::{AuthState, COOKIE, SESSION_TTL, hash, random_secret, same_hash};
 
 pub(super) async fn gate(
     State(auth): State<Arc<AuthState>>,
-    request: Request,
+    mut request: Request,
     next: Next,
 ) -> Response {
     if auth.stop.is_cancelled() {
@@ -104,6 +104,9 @@ pub(super) async fn gate(
             .body(Body::empty())
             .unwrap();
     }
+    request
+        .extensions_mut()
+        .insert(crate::middleware::LanVerifiedRequest);
     let mut response = next.run(request).await;
     response
         .headers_mut()

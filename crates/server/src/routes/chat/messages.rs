@@ -537,19 +537,14 @@ pub async fn serve_message_attachment(
     let stream = ReaderStream::new(file);
     let body = axum::body::Body::from_stream(stream);
 
-    let content_type = attachment
-        .mime_type
-        .as_deref()
-        .unwrap_or("application/octet-stream");
-
+    let serve = crate::routes::untrusted_file::serve_as(attachment.mime_type.as_deref());
     let header_name = sanitize_filename(&attachment.name);
-    let response = Response::builder()
+    let response = crate::routes::untrusted_file::apply(Response::builder(), &serve)
         .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, content_type)
         .header(header::CONTENT_LENGTH, metadata.len())
         .header(
             header::CONTENT_DISPOSITION,
-            format!("inline; filename=\"{}\"", header_name),
+            crate::routes::untrusted_file::disposition(&serve, &header_name),
         )
         .body(body)
         .map_err(|e| ApiError::BadRequest(e.to_string()))?;

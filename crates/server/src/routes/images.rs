@@ -118,14 +118,9 @@ pub async fn serve_image(
     let stream = ReaderStream::new(file);
     let body = Body::from_stream(stream);
 
-    let content_type = image
-        .mime_type
-        .as_deref()
-        .unwrap_or("application/octet-stream");
-
-    let response = Response::builder()
+    let serve = crate::routes::untrusted_file::serve_as(image.mime_type.as_deref());
+    let response = crate::routes::untrusted_file::apply(Response::builder(), &serve)
         .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, content_type)
         .header(header::CONTENT_LENGTH, metadata.len())
         .header(header::CACHE_CONTROL, "public, max-age=31536000") // Cache for 1 year
         .body(body)

@@ -64,7 +64,7 @@ impl Hermes {
 
     async fn acp_harness(&self, env: &ExecutionEnv) -> Result<AcpAgentHarness, ExecutorError> {
         let options = self.acp.clone().unwrap_or_default();
-        if options.access_mode == Some(AcpAccessMode::WorkspaceOnly) {
+        if refuses_access_mode(&options) {
             return Err(ExecutorError::Configuration(
                 "Hermes native tools cannot enforce ACP workspace-only access; use full access in a trusted workspace"
                     .to_string(),
@@ -355,6 +355,12 @@ impl StandardCodingAgentExecutor for Hermes {
     }
 }
 
+/// Hermes native tools cannot be held to the workspace, so workspace-only
+/// access is refused, whether it is set explicitly or reached as the default.
+fn refuses_access_mode(options: &AcpExecutionOptions) -> bool {
+    options.access_mode.unwrap_or_default() == AcpAccessMode::WorkspaceOnly
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -373,6 +379,32 @@ mod tests {
             acp_mcp_policy: AcpMcpPolicy::default(),
             approvals: None,
         }
+    }
+
+    #[test]
+    fn only_workspace_only_access_is_refused() {
+        let explicit = AcpExecutionOptions {
+            access_mode: Some(AcpAccessMode::WorkspaceOnly),
+            ..Default::default()
+        };
+        assert!(refuses_access_mode(&explicit));
+        // Omitted access follows the ACP default, which is full access.
+        assert!(!refuses_access_mode(&AcpExecutionOptions::default()));
+        let full = AcpExecutionOptions {
+            access_mode: Some(AcpAccessMode::FullAccess),
+            ..Default::default()
+        };
+        assert!(!refuses_access_mode(&full));
+    }
+
+    #[test]
+    fn default_profile_sets_full_access() {
+        let profiles: serde_json::Value =
+            serde_json::from_str(include_str!("../../default_profiles.json")).expect("profiles");
+        let hermes: Hermes =
+            serde_json::from_value(profiles["executors"]["HERMES"]["DEFAULT"]["HERMES"].clone())
+                .expect("default Hermes profile");
+        assert!(!refuses_access_mode(&hermes.acp.unwrap_or_default()));
     }
 
     #[test]

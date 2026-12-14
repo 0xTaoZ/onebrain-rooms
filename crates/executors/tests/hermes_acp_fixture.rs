@@ -30,7 +30,7 @@ use executors::{
         AcpProbeAuthState, ExecutorError, ExecutorExitResult, ExecutorPrompt, ExecutorPromptImage,
         ExecutorRunCleanup, SpawnedChild, StandardCodingAgentExecutor,
         acp::{
-            AcpEvent, AcpExecutionOptions, events::AcpRuntimeEvent,
+            AcpAccessMode, AcpEvent, AcpExecutionOptions, events::AcpRuntimeEvent,
             mcp::PREPARED_ACP_MCP_SNAPSHOT_ENV,
         },
         hermes::Hermes,
@@ -131,6 +131,14 @@ fn install_offline_hermes_fixture(root: &Path, executable: bool) -> OfflineHerme
     }
 }
 
+/// ACP options for a trusted Hermes run: Hermes refuses workspace-only access.
+fn full_access() -> AcpExecutionOptions {
+    AcpExecutionOptions {
+        access_mode: Some(AcpAccessMode::FullAccess),
+        ..Default::default()
+    }
+}
+
 fn make_hermes_and_env(
     root: &Path,
     executable: bool,
@@ -139,7 +147,12 @@ fn make_hermes_and_env(
     // Keep process-level HOME deterministic so a regression that reintroduces
     // vendor-file discovery cannot read a user's real Hermes configuration.
     let home_guard = HomeIsolationGuard::acquire(&env_info.home);
-    let mut hermes = Hermes::default();
+    // Hermes refuses workspace-only access, so the trusted fixtures name
+    // full access explicitly instead of relying on the ACP default.
+    let mut hermes = Hermes {
+        acp: Some(full_access()),
+        ..Default::default()
+    };
     let hermes_path = env_info.bin.join("hermes");
     hermes.cmd.base_command_override = Some(hermes_path.display().to_string());
     let mut env = ExecutionEnv::new(
@@ -418,7 +431,10 @@ async fn offline_hermes_lifecycle_new_prompt_follow_up_cancel_and_startup_failur
     // non-executable hermes binary; it does not need its own HOME isolation
     // because the process HOME is already isolated by _home_guard above.
     let fail_env_info = install_offline_hermes_fixture(fail_temp.path(), false);
-    let mut fail_hermes = Hermes::default();
+    let mut fail_hermes = Hermes {
+        acp: Some(full_access()),
+        ..Default::default()
+    };
     let fail_hermes_path = fail_env_info.bin.join("hermes");
     fail_hermes.cmd.base_command_override = Some(fail_hermes_path.display().to_string());
     let mut fail_env = ExecutionEnv::new(
@@ -580,7 +596,7 @@ async fn offline_hermes_session_new_protocol_failure_cleans_snapshot_and_redacts
 
 #[tokio::test]
 async fn offline_hermes_rejects_unsupported_security_options_and_setup_auth() {
-    use executors::executors::acp::{AcpAccessMode, AcpAuthSelection};
+    use executors::executors::acp::AcpAuthSelection;
 
     let temp = tempfile::tempdir().expect("unsupported options workspace");
     let (mut hermes, env, _, _home_guard) = make_hermes_and_env(temp.path(), true);
@@ -595,7 +611,7 @@ async fn offline_hermes_rejects_unsupported_security_options_and_setup_auth() {
 
     hermes.acp = Some(AcpExecutionOptions {
         additional_directories: Some(vec![temp.path().join("extra").display().to_string()]),
-        ..Default::default()
+        ..full_access()
     });
     let error = spawn_prepared_hermes(&hermes, temp.path(), "additional-directory", &env)
         .await
@@ -606,7 +622,7 @@ async fn offline_hermes_rejects_unsupported_security_options_and_setup_auth() {
         auth: Some(AcpAuthSelection::MethodId {
             method_id: "hermes-setup".to_string(),
         }),
-        ..Default::default()
+        ..full_access()
     });
     let error = spawn_prepared_hermes(&hermes, temp.path(), "setup", &env)
         .await
@@ -819,7 +835,10 @@ async fn offline_hermes_cli_missing_reports_not_found_diagnostics() {
     // deterministic regardless of whether a real `hermes` is installed on the
     // host machine. This keeps the test fully isolated from the host PATH and
     // proves the diagnostic never contacts a real CLI.
-    let mut hermes = Hermes::default();
+    let mut hermes = Hermes {
+        acp: Some(full_access()),
+        ..Default::default()
+    };
     hermes.cmd.base_command_override =
         Some("openteams-hermes-cli-not-installed-never-real".to_string());
     let info = hermes.get_availability_info();
@@ -836,7 +855,10 @@ async fn offline_hermes_cli_missing_with_absolute_nonexistent_path_is_not_found(
     // including CI environments where a real `hermes` may be installed.
     let temp = tempfile::tempdir().expect("nonexistent path workspace");
     let absent = temp.path().join("hermes-binary-does-not-exist");
-    let mut hermes = Hermes::default();
+    let mut hermes = Hermes {
+        acp: Some(full_access()),
+        ..Default::default()
+    };
     hermes.cmd.base_command_override = Some(absent.to_string_lossy().to_string());
     let info = hermes.get_availability_info();
     assert!(
@@ -970,7 +992,7 @@ async fn offline_hermes_three_approval_policies_verify_permission_decisions() {
         let (mut hermes, mut env, _, _home_guard) = make_hermes_and_env(temp.path(), true);
         hermes.acp = Some(AcpExecutionOptions {
             approval_mode: Some(mode),
-            ..Default::default()
+            ..full_access()
         });
         env.insert("OPENTEAMS_FAKE_HERMES_TOOL_CALL", "use-tool");
 
@@ -1035,7 +1057,7 @@ async fn offline_hermes_native_and_mcp_tools_verify_three_approval_policies() {
             let (mut hermes, mut env, _, _home_guard) = make_hermes_and_env(temp.path(), true);
             hermes.acp = Some(AcpExecutionOptions {
                 approval_mode: Some(mode),
-                ..Default::default()
+                ..full_access()
             });
             env.insert(trigger_env, "use-tool");
 
@@ -1249,7 +1271,7 @@ async fn offline_hermes_config_override_applies_legacy_session_model() {
             label_snapshot: Some("Model".to_string()),
             category_snapshot: Some("model".to_string()),
         }]),
-        ..Default::default()
+        ..full_access()
     });
 
     let spawned = spawn_prepared_hermes(&hermes, temp.path(), "override-turn", &env)
