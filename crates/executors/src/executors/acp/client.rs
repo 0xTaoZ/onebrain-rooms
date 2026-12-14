@@ -390,9 +390,7 @@ impl AcpClient {
         &self,
         request: CreateTerminalRequest,
     ) -> Result<CreateTerminalResponse, Error> {
-        // Commands and their arguments cannot be held to the workspace, so
-        // the terminal is refused unless the member has full access.
-        if !self.services.terminal || !self.services.full_access {
+        if !self.services.terminal {
             return Err(Error::method_not_found());
         }
         let cwd = match request.cwd.as_deref() {
@@ -1470,40 +1468,6 @@ mod tests {
             .expect("remove outside");
     }
 
-    #[tokio::test]
-    async fn terminal_is_refused_without_full_access() {
-        let root = std::env::temp_dir();
-        let (output, output_task) =
-            AcpOutput::start(tokio::io::sink(), SensitiveValueRedactor::default());
-        let client = AcpClient::new(
-            output.clone(),
-            None,
-            AcpApprovalPolicy::AutoReject,
-            CancellationToken::new(),
-            root,
-            Vec::new(),
-            AcpClientServicePolicy {
-                terminal: true,
-                full_access: false,
-                ..AcpClientServicePolicy::default()
-            },
-            HashMap::new(),
-        );
-        let refused = client
-            .create_terminal(
-                CreateTerminalRequest::new(SessionId::new("session"), "/bin/cat")
-                    .args(vec!["/etc/hosts".to_string()]),
-            )
-            .await;
-        assert!(refused.is_err());
-        drop(client);
-        drop(output);
-        output_task
-            .await
-            .expect("output task")
-            .expect("output flush");
-    }
-
     #[cfg(unix)]
     #[tokio::test]
     async fn terminal_lifecycle_is_bounded_and_idempotent() {
@@ -1521,7 +1485,6 @@ mod tests {
             Vec::new(),
             AcpClientServicePolicy {
                 terminal: true,
-                full_access: true,
                 max_terminal_output_bytes: 5,
                 ..AcpClientServicePolicy::default()
             },
@@ -1597,7 +1560,6 @@ mod tests {
             Vec::new(),
             AcpClientServicePolicy {
                 terminal: true,
-                full_access: true,
                 ..AcpClientServicePolicy::default()
             },
             HashMap::from([

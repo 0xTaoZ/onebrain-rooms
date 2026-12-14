@@ -186,8 +186,7 @@ impl AcpQaExecutor {
         AcpClientServicePolicy {
             read_text_file: true,
             write_text_file: true,
-            // The terminal cannot be held to the workspace.
-            terminal: self.full_access,
+            terminal: true,
             full_access: self.full_access,
             ..AcpClientServicePolicy::default()
         }

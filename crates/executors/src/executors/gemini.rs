@@ -95,11 +95,8 @@ impl Gemini {
         // Gemini runs beside OpenTeams and has its own filesystem service. Do
         // not advertise ACP FS callbacks: Gemini relies on native ENOENT when
         // deciding whether `write_file` is creating a new file.
-        // The terminal callback runs any command with any arguments, which
-        // cannot be held to the workspace, so it is offered only with full
-        // access.
         AcpClientServicePolicy {
-            terminal: full_access,
+            terminal: true,
             full_access,
             ..AcpClientServicePolicy::default()
         }
@@ -548,12 +545,8 @@ mod tests {
 
         assert!(!services.read_text_file);
         assert!(!services.write_text_file);
-        assert!(!services.terminal);
+        assert!(services.terminal);
         assert!(!services.full_access);
-
-        let full = Gemini::acp_client_services(true);
-        assert!(full.terminal);
-        assert!(full.full_access);
     }
 
     #[tokio::test]
