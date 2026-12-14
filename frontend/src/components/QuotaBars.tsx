@@ -5,9 +5,10 @@ import type { RuntimeQuota } from '../../../shared/types';
 let cache: { at: number; data: RuntimeQuota[] } | null = null;
 const listeners = new Set<(data: RuntimeQuota[]) => void>();
 
+/** Re-read every quota now, including sources that otherwise wait for a run. */
 export function refreshRuntimeQuota(): void {
   cache = null;
-  void quotaApi.list()
+  void quotaApi.list(true)
     .then(result => {
       cache = { at: Date.now(), data: result };
       for (const listener of listeners) listener(result);
@@ -48,12 +49,15 @@ export function useRuntimeQuota(): RuntimeQuota[] {
 }
 
 /** Short and weekly usage of one runtime, plus learned limits and cooldown state. */
-export function QuotaBars({ quota, zh, nowSeconds }: { quota: RuntimeQuota; zh: boolean; nowSeconds?: number }) {
+export function QuotaBars({ quota, zh, locale, nowSeconds }: { quota: RuntimeQuota; zh: boolean; locale?: string; nowSeconds?: number }) {
+  const tw = zh && locale === 'zh-TW';
+  /** Chinese text in the user's script: Traditional for zh-TW, otherwise Simplified. */
+  const cn = (simplified: string, traditional: string) => (tw ? traditional : simplified);
   const [resetting, setResetting] = useState(false);
   const now = nowSeconds ?? Date.now() / 1000;
   const rows = [
-    { window: quota.primary, label: quota.source === 'learned' ? (zh ? '估算' : 'Est.') : (zh ? '5 小时' : '5 h') },
-    { window: quota.secondary, label: zh ? '本周' : 'Week' },
+    { window: quota.primary, label: quota.source === 'learned' ? (zh ? '估算' : 'Est.') : (zh ? cn('5 小时', '5 小時') : '5 h') },
+    { window: quota.secondary, label: zh ? cn('本周', '本週') : 'Week' },
   ].filter(row => row.window);
   const cooldownRemainingMin = quota.cooldown_until && quota.cooldown_until > now
     ? Math.max(1, Math.ceil((quota.cooldown_until - now) / 60))
@@ -63,10 +67,10 @@ export function QuotaBars({ quota, zh, nowSeconds }: { quota: RuntimeQuota; zh: 
   const resetText = (at: number | null) => {
     if (!at) return '';
     const minutes = Math.max(0, Math.round((at - now) / 60));
-    if (minutes < 60) return zh ? `${minutes} 分钟后重置` : `resets in ${minutes} min`;
+    if (minutes < 60) return zh ? cn(`${minutes} 分钟后重置`, `${minutes} 分鐘後重置`) : `resets in ${minutes} min`;
     const hours = Math.round(minutes / 60);
-    if (hours < 48) return zh ? `${hours} 小时后重置` : `resets in ${hours} h`;
-    return zh ? `${Math.round(hours / 24)} 天后重置` : `resets in ${Math.round(hours / 24)} d`;
+    if (hours < 48) return zh ? cn(`${hours} 小时后重置`, `${hours} 小時後重置`) : `resets in ${hours} h`;
+    return zh ? cn(`${Math.round(hours / 24)} 天后重置`, `${Math.round(hours / 24)} 天後重置`) : `resets in ${Math.round(hours / 24)} d`;
   };
 
   const resetCooldown = async (event: React.MouseEvent) => {
@@ -84,10 +88,10 @@ export function QuotaBars({ quota, zh, nowSeconds }: { quota: RuntimeQuota; zh: 
   };
 
   return (
-    <span className="ui-quota" title={quota.observed_at ? `${zh ? '记录于' : 'recorded'} ${new Date(quota.observed_at).toLocaleString()}` : undefined}>
+    <span className="ui-quota" title={quota.observed_at ? `${zh ? cn('记录于', '記錄於') : 'recorded'} ${new Date(quota.observed_at).toLocaleString()}` : undefined}>
       {quota.source === 'learned' && (
         <span className="ui-quota-badge">
-          {zh ? `自学习 · 已学 ${quota.learned_samples} 次` : `Est. · ${quota.learned_samples} hits`}
+          {zh ? cn(`自学习 · 已学 ${quota.learned_samples} 次`, `自學習 · 已學 ${quota.learned_samples} 次`) : `Est. · ${quota.learned_samples} hits`}
         </span>
       )}
       {rows.map(({ window, label }) => {
@@ -107,7 +111,7 @@ export function QuotaBars({ quota, zh, nowSeconds }: { quota: RuntimeQuota; zh: 
       })}
       {cooldownRemainingMin !== null && (
         <span className="ui-quota-cooldown">
-          <span>{zh ? `冷却中 · ${cooldownRemainingMin}m` : `Cooldown · ${cooldownRemainingMin}m`}</span>
+          <span>{zh ? cn(`冷却中 · ${cooldownRemainingMin}m`, `冷卻中 · ${cooldownRemainingMin}m`) : `Cooldown · ${cooldownRemainingMin}m`}</span>
           <button
             type="button"
             className="ui-quota-reset-btn"

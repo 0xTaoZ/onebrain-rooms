@@ -1592,8 +1592,11 @@ export const chatSchedulesApi = {
 
 export const quotaApi = {
   /** Subscription quota the agent CLIs recorded on this machine. */
-  list: async (): Promise<RuntimeQuota[]> =>
-    handleApiResponse<RuntimeQuota[]>(await makeRequest(`/api/agents/quota`)),
+  /** `refresh` re-reads sources that otherwise update only after a run (Antigravity). */
+  list: async (refresh = false): Promise<RuntimeQuota[]> =>
+    handleApiResponse<RuntimeQuota[]>(
+      await makeRequest(`/api/agents/quota${refresh ? '?refresh=true' : ''}`),
+    ),
   resetCooldown: async (scopeKey: string): Promise<boolean> =>
     handleApiResponse<boolean>(
       await makeRequest(

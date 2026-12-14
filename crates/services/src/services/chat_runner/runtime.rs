@@ -2416,6 +2416,11 @@ impl ChatRunner {
                         let effective_runner_key = crate::services::model_choice::runner_key(
                             failover_ctx.effective_runner,
                         );
+                        if failover_ctx.effective_runner
+                            == executors::executors::BaseCodingAgent::Antigravity
+                        {
+                            crate::services::quota::mark_agy_usage_stale();
+                        }
                         if matches!(completion_status, RunCompletionStatus::Succeeded) {
                             let tokens = i64::from(token_usage.total_tokens);
                             let _ = db::models::runtime_quota_state::RuntimeQuotaState::record_success_usage(
