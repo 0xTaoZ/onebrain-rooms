@@ -3,10 +3,12 @@
  * "invalid reply, retrying" notice and runs the member again on the same
  * source message. Once that retry has replied, the notice only suggests
  * something is still wrong, so drop it from the list. A notice with no reply
- * after it (the retry still running, or failed) stays.
+ * after it (the retry still running, or failed) stays, and so does one whose
+ * retries all failed and left only the raw text (`protocolRawFallback`).
  */
 export interface RetryNoticeMessage {
   protocolRetryNotice?: boolean;
+  protocolRawFallback?: boolean;
   sourceMessageId?: string;
   sessionAgentId?: string;
   sender?: string;
@@ -30,7 +32,12 @@ export const hideRecoveredRetryNotices = <M extends RetryNoticeMessage>(
       : null;
     if (message.protocolRetryNotice) {
       if (key && answered.has(key)) continue;
-    } else if (key && !message.isAgentRunning && !message.isThinking) {
+    } else if (
+      key &&
+      !message.isAgentRunning &&
+      !message.isThinking &&
+      !message.protocolRawFallback
+    ) {
       answered.add(key);
     }
     kept.push(message);

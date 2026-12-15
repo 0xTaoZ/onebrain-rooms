@@ -41,7 +41,7 @@ interface ReplyItem {
 
 // Same aliases the backend accepts: an item without `content` may name its
 // body `text`, `message` or `body`, or an artifact's paths `files`.
-const CONTENT_ALIASES = ['text', 'message', 'body', 'files', 'paths'];
+export const CONTENT_ALIASES = ['text', 'message', 'body', 'files', 'paths'];
 const withContentAlias = (value: unknown): unknown => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
   const obj = value as Record<string, unknown>;

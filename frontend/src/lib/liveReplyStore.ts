@@ -81,20 +81,51 @@ export const getLiveReplyText = (runId: string | undefined) =>
  */
 const PROTOCOL_OPENING = /(?:^|\n)\s*(?:```(?:json)?\s*)?\[\s*(?:\{|$)|\[\s*\{\s*"/g;
 
+/** Index just past the `]` that closes the array at `start`, or -1 while it is open. */
+const arrayEnd = (text: string, start: number): number => {
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = start; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === '[' || ch === '{') depth += 1;
+    else if (ch === ']' || ch === '}') {
+      depth -= 1;
+      if (depth === 0) return i + 1;
+    }
+  }
+  return -1;
+};
+
 /**
  * The send text so far of a streamed protocol reply; null if it is not one.
- * Narration may quote an example array (`[{"a":1}]`) before the reply, so a
- * candidate that shows nothing gives way to a later one.
+ * Narration may quote an example array before the reply, so a later array
+ * that starts after a complete one wins over it, and a candidate that shows
+ * nothing gives way to a later one. Arrays inside an open candidate belong
+ * to it and are not tried.
  */
 export const liveStructuredReplyText = (text: string): string | null => {
   let found: string | null = null;
+  let best: string | null = null;
+  let candidateEnd = 0;
   for (const match of text.matchAll(PROTOCOL_OPENING)) {
     const start = text.indexOf('[', match.index);
+    if (start < candidateEnd) continue;
     const reply = streamingStructuredReplyText(text.slice(start));
-    if (reply) return reply;
+    if (reply) best = reply;
     found ??= reply;
+    const end = arrayEnd(text, start);
+    if (end < 0) break;
+    candidateEnd = end;
   }
-  return found;
+  return best ?? found;
 };
 
 const subscribe = (listener: () => void) => {

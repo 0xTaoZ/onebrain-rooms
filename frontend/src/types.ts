@@ -118,6 +118,8 @@ export interface Message {
   sourceMessageId?: string;
   /** "Invalid reply, retrying" notice the runner posts before a protocol retry. */
   protocolRetryNotice?: boolean;
+  /** The agent's raw text, kept because no retry produced a valid reply. */
+  protocolRawFallback?: boolean;
   i18nKey?: string;
   i18nParams?: Record<string, string | number>;
   workflowCard?: WorkflowCardMessageReference;

@@ -4,6 +4,7 @@ import { hideRecoveredRetryNotices } from './protocolRetryNotices';
 type Msg = {
   id: string;
   protocolRetryNotice?: boolean;
+  protocolRawFallback?: boolean;
   sourceMessageId?: string;
   sessionAgentId?: string;
   isAgentRunning?: boolean;
@@ -38,6 +39,16 @@ assert.deepEqual(
 assert.deepEqual(
   ids([ask, notice, { ...notice, id: 'notice2' }, { id: 'reply', sourceMessageId: 'ask', sessionAgentId: 'agy' }]),
   ['ask', 'reply'],
+);
+// Retries that all failed leave the raw text: the notice stays, since
+// nothing recovered.
+assert.deepEqual(
+  ids([
+    ask,
+    notice,
+    { id: 'raw', sourceMessageId: 'ask', sessionAgentId: 'agy', protocolRawFallback: true },
+  ]),
+  ['ask', 'notice', 'raw'],
 );
 
 console.log('protocolRetryNotices tests passed');

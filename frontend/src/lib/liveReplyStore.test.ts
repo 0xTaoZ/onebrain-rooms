@@ -65,6 +65,18 @@ assert.equal(
   '正式回答',
 );
 assert.equal(liveStructuredReplyText('範例 [{"a":1}] 而已'), '');
+// A complete example that does show text still gives way to the reply after it.
+assert.equal(
+  liveStructuredReplyText(
+    'Example [{"type":"send","content":"This is only an example"}]\n[{"type":"send","content":"Done"',
+  ),
+  'Done',
+);
+// An array quoted inside the open reply is part of it, not a new reply.
+assert.equal(
+  liveStructuredReplyText('[{"type":"send","content":"see [{\\"type\\":\\"send\\"}] here'),
+  'see [{"type":"send"}] here',
+);
 
 // Old runs are dropped past the cap.
 for (let i = 0; i < 40; i += 1) {

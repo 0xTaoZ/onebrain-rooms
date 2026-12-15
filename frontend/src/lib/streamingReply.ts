@@ -12,6 +12,8 @@
 // one possibly cut mid-sentence. Pure; safe to call on every render.
 // =============================================================================
 
+import { CONTENT_ALIASES } from './parseStructuredReply';
+
 type PartialValue = { value: string; complete: boolean };
 type PartialItem = Record<string, PartialValue>;
 
@@ -120,6 +122,11 @@ const readPartialItems = (text: string, start: number): PartialItem[] => {
   }
 };
 
+/** An item's content: `content` when present, else the first alias the final parser takes. */
+const contentOf = (item: PartialItem): PartialValue | undefined =>
+  item.content ??
+  CONTENT_ALIASES.map((key) => item[key]).find((value) => value !== undefined);
+
 /**
  * Whether the text opens like a protocol reply: `[` then `{` or nothing yet,
  * optionally inside a ```json fence (or a fence still arriving).
@@ -140,7 +147,7 @@ export const streamingStructuredReplyText = (text: string): string | null => {
   const items = readPartialItems(text, text.indexOf('[') + 1);
   return items
     .filter((item) => item.type?.complete && item.type.value === 'send')
-    .map((item) => item.content?.value ?? '')
+    .map((item) => contentOf(item)?.value ?? '')
     .filter((content) => content.trim().length > 0)
     .join('\n\n');
 };

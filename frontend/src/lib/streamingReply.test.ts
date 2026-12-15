@@ -74,4 +74,15 @@ assert.equal(
   '回覆',
 );
 assert.equal(fromLines(['[']), '');
+// Content aliases stream like content; an explicit `content` wins.
+assert.equal(
+  streamingStructuredReplyText('[{"type":"send","to":"user","text":"hello"}]'),
+  'hello',
+);
+assert.equal(
+  streamingStructuredReplyText('[{"type":"send","to":"user","text":"alias","content":"real"}]'),
+  'real',
+);
+assert.equal(streamingStructuredReplyText('[{"type":"send","to":"user","message":"部分'), '部分');
+
 console.log('streamingReply line tests passed');
