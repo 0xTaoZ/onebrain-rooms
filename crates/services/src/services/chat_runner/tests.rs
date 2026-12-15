@@ -6784,3 +6784,136 @@ fn a_silent_run_shows_its_error_even_when_the_cli_exits_cleanly() {
         None
     );
 }
+
+#[tokio::test]
+async fn a_retry_cut_short_by_a_restart_runs_as_the_retry() {
+    use chrono::Duration;
+
+    let db = setup_chat_runner_db().await;
+    let runner = ChatRunner::new(db.clone());
+    let session_id = Uuid::new_v4();
+    insert_test_chat_session(&db, session_id).await;
+    let member = Uuid::new_v4();
+    let previous_run = Uuid::new_v4();
+    let t0 = chrono::Utc::now() - Duration::minutes(5);
+
+    let insert = |id: Uuid, sender: &'static str, content: &'static str, meta: serde_json::Value, at| {
+        let pool = db.pool.clone();
+        async move {
+            sqlx::query(
+                "INSERT INTO chat_messages (id, session_id, sender_type, content, meta, created_at) \
+                 VALUES (?, ?, ?, ?, ?, ?)",
+            )
+            .bind(id)
+            .bind(session_id)
+            .bind(sender)
+            .bind(content)
+            .bind(meta.to_string())
+            .bind::<chrono::DateTime<chrono::Utc>>(at)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+    };
+    let source_id = Uuid::new_v4();
+    insert(source_id, "user", "@coder fix the API", serde_json::json!({}), t0).await;
+    let source = ChatMessage::find_by_id(&db.pool, source_id)
+        .await
+        .unwrap()
+        .unwrap();
+
+    // Nothing from the member yet: the original message runs.
+    assert!(
+        runner
+            .pending_protocol_retry(&source, member, "coder")
+            .await
+            .is_none()
+    );
+
+    insert(
+        Uuid::new_v4(),
+        "agent",
+        "Invalid reply, retrying",
+        serde_json::json!({
+            "session_agent_id": member,
+            "source_message_id": source_id,
+            "protocol": {"type": "message", "mode": "protocol_retry", "retry_scheduled": true},
+            "protocol_retry": {
+                "attempt": 0,
+                "next_attempt": 1,
+                "current_run_id": previous_run,
+                "error_code": "invalid_json",
+                "error_detail": "missing `to`",
+                "retry_scheduled": true,
+            },
+        }),
+        t0 + Duration::minutes(1),
+    )
+    .await;
+    let retry = runner
+        .pending_protocol_retry(&source, member, "coder")
+        .await
+        .expect("the retry is rebuilt");
+    assert_eq!(retry.id, source_id);
+    assert!(retry.content.contains("Error: missing `to`"));
+    assert!(retry.content.contains("@coder fix the API"));
+    assert_eq!(
+        ChatRunner::extract_protocol_retry_attempt(&retry.meta),
+        1,
+        "the retry keeps its attempt count"
+    );
+    assert_eq!(
+        retry.meta["protocol_retry"]["previous_run_id"],
+        serde_json::json!(previous_run)
+    );
+    // Another member's notice is not this member's retry.
+    assert!(
+        runner
+            .pending_protocol_retry(&source, Uuid::new_v4(), "other")
+            .await
+            .is_none()
+    );
+
+    // Once the member has replied, the message is answered.
+    insert(
+        Uuid::new_v4(),
+        "agent",
+        "Done",
+        serde_json::json!({"session_agent_id": member, "source_message_id": source_id}),
+        t0 + Duration::minutes(2),
+    )
+    .await;
+    assert!(
+        runner
+            .pending_protocol_retry(&source, member, "coder")
+            .await
+            .is_none()
+    );
+}
+
+#[test]
+fn parse_agent_protocol_messages_keeps_a_real_extra_field_after_a_repaired_quote() {
+    // An unknown extra field still ends the content before it.
+    let content = r#"[{"type":"record","content":"Keep "draft" today","extra":true}]"#;
+    let messages = ChatRunner::parse_agent_protocol_messages(content).expect("messages");
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].content, r#"Keep "draft" today"#);
+
+    // So does a content alias, which the parser otherwise accepts.
+    let content = r#"[{"type":"send","to":"you","content":"Keep "draft" today","text":"ignored"}]"#;
+    let messages = ChatRunner::parse_agent_protocol_messages(content).expect("messages");
+    assert_eq!(messages[0].content, r#"Keep "draft" today"#);
+}
+
+#[test]
+fn parse_agent_protocol_messages_reads_past_a_separate_invalid_example() {
+    let content = "Example:\n[{invalid}]\nReply: [{\"type\":\"record\",\"content\":\"Done\"}]";
+    let messages = ChatRunner::parse_agent_protocol_messages(content).expect("messages");
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].content, "Done");
+
+    // An invalid reply is still not swapped for an array quoted inside it.
+    let content =
+        "[{\"type\":\"send\",\"to\":\"you\",\"content\":\"see [{\\\"type\\\":\\\"record\\\",\\\"content\\\":\\\"x\\\"}]\" oops}]";
+    assert!(ChatRunner::parse_agent_protocol_messages(content).is_err());
+}

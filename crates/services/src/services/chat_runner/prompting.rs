@@ -1466,17 +1466,27 @@ impl ChatRunner {
             Ok(messages) => Ok(messages),
             Err(err) if err.code != ChatProtocolNoticeCode::InvalidJson => Err(err),
             Err(_) => {
-                let repaired_json =
-                    Self::repair_relaxed_protocol_json_string_quotes(&normalized_json);
-                if repaired_json == normalized_json {
-                    return Err(strict_error);
+                // Protocol-aware first: a quote ends a value only before a
+                // protocol key. If that cannot make the whole array valid (an
+                // unknown extra field, say), any following key counts.
+                let mut last_error = None;
+                for any_key_closes in [false, true] {
+                    let repaired_json = Self::repair_relaxed_protocol_json_string_quotes(
+                        &normalized_json,
+                        any_key_closes,
+                    );
+                    if repaired_json == normalized_json {
+                        continue;
+                    }
+                    match Self::parse_agent_protocol_messages_from_json(&repaired_json) {
+                        Ok(messages) => return Ok(messages),
+                        Err(err) if err.code != ChatProtocolNoticeCode::InvalidJson => {
+                            last_error.get_or_insert(err);
+                        }
+                        Err(_) => {}
+                    }
                 }
-
-                match Self::parse_agent_protocol_messages_from_json(&repaired_json) {
-                    Ok(messages) => Ok(messages),
-                    Err(err) if err.code != ChatProtocolNoticeCode::InvalidJson => Err(err),
-                    Err(_) => Err(strict_error),
-                }
+                Err(last_error.unwrap_or(strict_error))
             }
         }
     }
@@ -1513,7 +1523,7 @@ impl ChatRunner {
     /// artifact's paths `files`. When an item has no `content`, take the
     /// first of those as its content instead of dropping the whole reply.
     fn rename_protocol_content_aliases(items: &mut [serde_json::Value]) {
-        const ALIASES: &[&str] = &["text", "message", "body", "files", "paths"];
+        const ALIASES: &[&str] = PROTOCOL_CONTENT_ALIASES;
         for item in items {
             let Some(object) = item.as_object_mut() else {
                 continue;
@@ -1707,7 +1717,12 @@ impl ChatRunner {
         normalized
     }
 
-    pub(super) fn repair_relaxed_protocol_json_string_quotes(content: &str) -> String {
+    /// `any_key_closes`: a value's quote followed by `, "key":` closes it for
+    /// any key, not only a protocol key or content alias.
+    pub(super) fn repair_relaxed_protocol_json_string_quotes(
+        content: &str,
+        any_key_closes: bool,
+    ) -> String {
         #[derive(Clone, Copy)]
         enum Scope {
             Array,
@@ -1764,6 +1779,7 @@ impl ChatRunner {
                             StringRole::Value => Self::value_string_closes(
                                 content,
                                 next,
+                                any_key_closes,
                                 match scopes.last() {
                                     Some(Scope::Object { .. }) => {
                                         Some(scope_keys.last().map_or(&[][..], Vec::as_slice))
@@ -1890,6 +1906,7 @@ impl ChatRunner {
     pub(super) fn value_string_closes(
         content: &str,
         after: usize,
+        any_key_closes: bool,
         object_keys: Option<&[String]>,
     ) -> bool {
         let at = Self::skip_json_whitespace(content, after);
@@ -1900,7 +1917,9 @@ impl ChatRunner {
         let follows = &content[rest..];
         match (ch, object_keys) {
             (',', Some(keys)) => Self::object_key_at(follows).is_some_and(|key| {
-                AGENT_PROTOCOL_MESSAGE_KEYS.contains(&key)
+                (any_key_closes
+                    || AGENT_PROTOCOL_MESSAGE_KEYS.contains(&key)
+                    || PROTOCOL_CONTENT_ALIASES.contains(&key))
                     && !keys.iter().any(|seen| seen == key)
             }),
             ('}', Some(_)) => {
@@ -2321,7 +2340,25 @@ impl ChatRunner {
         // After a preface, the first line that opens a protocol array is the
         // reply; arrays quoted further inside it are not tried in its place.
         if let Some(start) = Self::protocol_array_line_start(trimmed) {
-            return Self::extract_json_prefix(&trimmed[start..]);
+            let err = match Self::extract_json_prefix(&trimmed[start..]) {
+                Ok(found) => return Ok(found),
+                Err(err) => err,
+            };
+            // A separate invalid array, such as an example that ends its own
+            // line, does not hide a protocol reply after it. Only text after
+            // that array's end is tried, so arrays quoted inside a reply are
+            // still never taken for it.
+            if let Some(invalid) = Self::extract_balanced_json_like_prefix(&trimmed[start..]) {
+                let rest = &trimmed[start + invalid.len()..];
+                let ends_its_line = rest.trim_start_matches([' ', '\t']).starts_with('\n');
+                if ends_its_line
+                    && let Ok(Some(candidate)) = Self::extract_json_candidate(rest)
+                    && Self::opens_protocol_array(&candidate)
+                {
+                    return Ok(Some(candidate));
+                }
+            }
+            return Err(err);
         }
 
         for (index, ch) in trimmed.char_indices() {

@@ -1762,6 +1762,11 @@ impl ChatRunner {
                 return;
             }
         };
+        // A protocol retry that was cut short (by a restart) runs as the retry.
+        let message = self
+            .pending_protocol_retry(&message, session_agent_id, &member.member_name)
+            .await
+            .unwrap_or(message);
         let dispatch_result = self
             .run_agent_internal(
                 AgentRunTarget {
