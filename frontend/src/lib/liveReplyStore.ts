@@ -109,7 +109,8 @@ const arrayEnd = (text: string, start: number): number => {
  * Narration may quote an example array before the reply, so a later array
  * that starts after a complete one wins over it, and a candidate that shows
  * nothing gives way to a later one. Arrays inside an open candidate belong
- * to it and are not tried.
+ * to it and are not tried. The backend's parse follows the same rule
+ * (`last_separate_protocol_array`), so the kept reply is the one that streamed.
  */
 export const liveStructuredReplyText = (text: string): string | null => {
   let found: string | null = null;

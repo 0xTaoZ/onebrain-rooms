@@ -87,3 +87,12 @@ assert.equal(getLiveReplyText('cap0'), '');
 assert.equal(getLiveReplyText('cap39'), 'x');
 
 console.log('liveReplyStore tests passed');
+
+// The same rule as the backend's parse (`last_separate_protocol_array`): the
+// last complete separate array is the reply, so what streams is what is kept.
+assert.equal(
+  liveStructuredReplyText(
+    'Example:\n[{"type":"send","to":"you","content":"Example"}]\nReply: [{"type":"send","to":"you","content":"Actual"}]',
+  ),
+  'Actual',
+);

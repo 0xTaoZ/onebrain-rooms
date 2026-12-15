@@ -6874,6 +6874,18 @@ async fn a_retry_cut_short_by_a_restart_runs_as_the_retry() {
             .is_none()
     );
 
+    // A retry the user stopped is withdrawn and never rebuilt.
+    runner
+        .withdraw_protocol_retry_notice(session_id, previous_run)
+        .await;
+    assert!(
+        runner
+            .pending_protocol_retry(&source, member, "coder")
+            .await
+            .is_none(),
+        "a stopped retry does not run after a restart"
+    );
+
     // Once the member has replied, the message is answered.
     insert(
         Uuid::new_v4(),
@@ -6916,4 +6928,32 @@ fn parse_agent_protocol_messages_reads_past_a_separate_invalid_example() {
     let content =
         "[{\"type\":\"send\",\"to\":\"you\",\"content\":\"see [{\\\"type\\\":\\\"record\\\",\\\"content\\\":\\\"x\\\"}]\" oops}]";
     assert!(ChatRunner::parse_agent_protocol_messages(content).is_err());
+}
+
+#[test]
+fn parse_agent_protocol_messages_takes_the_reply_after_a_complete_example() {
+    // The live view (`liveStructuredReplyText`) shows "Actual" for this text;
+    // the kept reply must be the same one.
+    let content = "Example:\n[{\"type\":\"send\",\"to\":\"you\",\"content\":\"Example\"}]\nReply: [{\"type\":\"send\",\"to\":\"you\",\"content\":\"Actual\"}]";
+    let messages = ChatRunner::parse_agent_protocol_messages(content).expect("messages");
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].content, "Actual");
+
+    // A bare reply followed by a later separate array: the later one wins too.
+    let content = "[{\"type\":\"send\",\"to\":\"you\",\"content\":\"Example\"}]\n[{\"type\":\"send\",\"to\":\"you\",\"content\":\"Actual\"}]";
+    let messages = ChatRunner::parse_agent_protocol_messages(content).expect("messages");
+    assert_eq!(messages[0].content, "Actual");
+
+    // An array quoted inside the reply is part of it, not a later reply.
+    let content = "[{\"type\":\"send\",\"to\":\"you\",\"content\":\"see [{\\\"type\\\":\\\"send\\\"}] here\"}]";
+    let messages = ChatRunner::parse_agent_protocol_messages(content).expect("messages");
+    assert_eq!(messages[0].content, "see [{\"type\":\"send\"}] here");
+}
+
+#[test]
+fn parse_agent_protocol_messages_reads_past_an_invalid_example_on_a_crlf_line() {
+    let content = "Example:\r\n[{invalid}]\r\nReply: [{\"type\":\"record\",\"content\":\"Done\"}]";
+    let messages = ChatRunner::parse_agent_protocol_messages(content).expect("messages");
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].content, "Done");
 }

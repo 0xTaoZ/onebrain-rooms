@@ -2678,6 +2678,7 @@ impl ChatRunner {
                                 "protocol retry dropped because the run was stopped"
                             );
                             protocol_retry_request = None;
+                            runner.withdraw_protocol_retry_notice(session_id, run_id).await;
                         }
                         let finalization_mode = delivery_finalization(
                             protocol_retry_request.is_some(),
@@ -2687,14 +2688,35 @@ impl ChatRunner {
                             Ok(Some(delivery)) if final_state == ChatSessionAgentState::Idle => {
                                 let finalization =
                                     if finalization_mode == DeliveryFinalization::RequeueForRetry {
-                                        delivery_service
-                                            .rearm_completed_run_for_retry_cas(
+                                        // Stop can still land after the read above; the
+                                        // run then finishes stopping instead of retrying.
+                                        match delivery_service
+                                            .rearm_for_retry_unless_stopped(
                                                 &db.pool,
                                                 run_id,
                                                 session_agent_id,
                                                 delivery.revision,
                                             )
                                             .await
+                                        {
+                                            Ok((finalization, retry_dropped)) => {
+                                                if retry_dropped {
+                                                    tracing::info!(
+                                                        session_id = %session_id,
+                                                        run_id = %run_id,
+                                                        "protocol retry dropped because the run was stopped"
+                                                    );
+                                                    protocol_retry_request = None;
+                                                    runner
+                                                        .withdraw_protocol_retry_notice(
+                                                            session_id, run_id,
+                                                        )
+                                                        .await;
+                                                }
+                                                Ok(finalization)
+                                            }
+                                            Err(err) => Err(err),
+                                        }
                                     } else {
                                         delivery_service
                                             .finalize_completed_run_cas(

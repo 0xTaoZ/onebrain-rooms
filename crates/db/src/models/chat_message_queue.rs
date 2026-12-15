@@ -90,8 +90,11 @@ impl QueuedMessageStatus {
 
     /// Recovery is deliberately outside the normal delivery graph. Only a supervisor that has
     /// established the owning executor is orphaned may return an active attempt to `queued`.
+    ///
+    /// `stopping` is excluded: the user already asked that attempt to end, so recovery finishes
+    /// it (see [`ChatMessageQueue::finish_stopped_orphan_cas`]) rather than running it again.
     pub fn can_recover_to_queued(self) -> bool {
-        self.is_active()
+        self.is_active() && self != Self::Stopping
     }
 }
 
@@ -508,7 +511,41 @@ impl ChatMessageQueue {
                 recovered += 1;
             }
         }
+        for candidate in Self::list_for_member(pool, session_agent_id)
+            .await?
+            .into_iter()
+            .filter(|candidate| candidate.status == QueuedMessageStatus::Stopping)
+        {
+            if Self::finish_stopped_orphan_cas(pool, candidate.id, candidate.revision)
+                .await?
+                .is_some()
+            {
+                recovered += 1;
+            }
+        }
         Ok(recovered)
+    }
+
+    /// An attempt the user stopped whose runner died before it finished stopping ends the way a
+    /// normal stop does (`completed`). It is never queued again, so neither the message nor a
+    /// protocol retry it had scheduled runs after a restart.
+    pub async fn finish_stopped_orphan_cas(
+        pool: &SqlitePool,
+        id: Uuid,
+        expected_revision: i64,
+    ) -> Result<Option<Self>, sqlx::Error> {
+        sqlx::query_as::<_, Self>(&format!(
+            "UPDATE chat_message_queue
+             SET status = 'completed',
+                 revision = revision + 1,
+                 updated_at = datetime('now', 'subsec')
+             WHERE id = ?1 AND revision = ?2 AND status = 'stopping'
+             RETURNING {CHAT_MESSAGE_QUEUE_COLUMNS}"
+        ))
+        .bind(id)
+        .bind(expected_revision)
+        .fetch_optional(pool)
+        .await
     }
 
     /// Bind a claimed (`starting`) entry to its run and move it to `running`.
@@ -801,7 +838,8 @@ impl ChatMessageQueue {
     /// Hand a finished run's delivery straight to a retry of the same message:
     /// detached from the run and claimed again (`starting`) in one step. It is
     /// never `queued` in between, so nothing else can claim it and run the
-    /// message without the retry's input.
+    /// message without the retry's input. A `stopping` delivery is never rearmed:
+    /// Stop wins over a retry.
     pub async fn rearm_by_run_cas_in_transaction(
         transaction: &mut Transaction<'_, Sqlite>,
         run_id: Uuid,
@@ -817,7 +855,7 @@ impl ChatMessageQueue {
                  updated_at = datetime('now', 'subsec')
              WHERE run_id = ?1
                AND revision = ?2
-               AND status IN ('starting', 'processing', 'running', 'waiting_approval', 'stopping')
+               AND status IN ('starting', 'processing', 'running', 'waiting_approval')
              RETURNING {CHAT_MESSAGE_QUEUE_COLUMNS}"
         ))
         .bind(run_id)
@@ -1054,11 +1092,13 @@ mod tests {
             QueuedMessageStatus::Processing,
             QueuedMessageStatus::Running,
             QueuedMessageStatus::WaitingApproval,
-            QueuedMessageStatus::Stopping,
         ] {
             assert!(!status.can_transition_to(QueuedMessageStatus::Queued));
             assert!(status.can_recover_to_queued());
         }
+        // A stopped attempt is finished on recovery, never run again.
+        assert!(!QueuedMessageStatus::Stopping.can_transition_to(QueuedMessageStatus::Queued));
+        assert!(!QueuedMessageStatus::Stopping.can_recover_to_queued());
         assert!(QueuedMessageStatus::Processing.can_transition_to(QueuedMessageStatus::Running));
         assert!(
             QueuedMessageStatus::Running.can_transition_to(QueuedMessageStatus::WaitingApproval)
@@ -1842,6 +1882,49 @@ mod tests {
             .expect("reclaim after requeue");
         assert_eq!(reclaimed.id, claimed.id);
         assert!(reclaimed.run_id.is_none());
+    }
+
+    #[tokio::test]
+    async fn requeue_stale_inflight_finishes_a_stopped_attempt_instead_of_rerunning_it() {
+        let pool = setup_pool().await;
+        let member = Uuid::new_v4();
+        enqueue(&pool, member, 1).await;
+        let claimed = ChatMessageQueue::claim_next(&pool, member)
+            .await
+            .unwrap()
+            .unwrap();
+        let run_id = Uuid::new_v4();
+        let running = ChatMessageQueue::bind_run(&pool, claimed.id, run_id)
+            .await
+            .unwrap()
+            .unwrap();
+        // Stop was pressed; the backend died before the run finished stopping.
+        sqlx::query(
+            "UPDATE chat_message_queue SET status = 'stopping', revision = revision + 1 WHERE id = ?1",
+        )
+        .bind(running.id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        // A later message waits behind it.
+        enqueue(&pool, member, 2).await;
+
+        let recovered = ChatMessageQueue::requeue_stale_inflight(&pool, member)
+            .await
+            .unwrap();
+        assert_eq!(recovered, 1);
+
+        let stopped = ChatMessageQueue::find_by_id(&pool, running.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(stopped.status, QueuedMessageStatus::Completed);
+        // The next claim is the later message, not the stopped one again.
+        let next = ChatMessageQueue::claim_next(&pool, member)
+            .await
+            .unwrap()
+            .expect("later message is claimable");
+        assert_ne!(next.id, running.id);
     }
 
     #[tokio::test]

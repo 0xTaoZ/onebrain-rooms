@@ -428,6 +428,35 @@ impl ChatRunner {
         }))
     }
 
+    /// A retry the user stopped is no longer scheduled. Its notice says so, so
+    /// nothing reading the notice later (a restart, the chat view) takes it as
+    /// a retry still to run.
+    pub(super) async fn withdraw_protocol_retry_notice(&self, session_id: Uuid, run_id: Uuid) {
+        if let Err(err) = sqlx::query(
+            "UPDATE chat_messages
+             SET meta = json_set(
+                     meta,
+                     '$.protocol.retry_scheduled', json('false'),
+                     '$.protocol_retry.retry_scheduled', json('false')
+                 )
+             WHERE session_id = ?1
+               AND json_extract(meta, '$.protocol.mode') = 'protocol_retry'
+               AND json_extract(meta, '$.protocol_retry.current_run_id') = ?2",
+        )
+        .bind(session_id)
+        .bind(run_id.to_string())
+        .execute(&self.db.pool)
+        .await
+        {
+            tracing::warn!(
+                session_id = %session_id,
+                run_id = %run_id,
+                error = %err,
+                "failed to withdraw a stopped protocol retry notice"
+            );
+        }
+    }
+
     pub(super) async fn persist_protocol_retry_attempt_message(
         &self,
         session_id: Uuid,

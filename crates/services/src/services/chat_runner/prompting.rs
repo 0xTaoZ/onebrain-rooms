@@ -2305,12 +2305,14 @@ impl ChatRunner {
         // rather than scanning on and taking a `{...}` or `[...]` quoted in
         // its content for the reply.
         if Self::opens_protocol_array(trimmed) {
-            return Self::extract_json_prefix(trimmed);
+            return Ok(Self::extract_json_prefix(trimmed)?
+                .map(|found| Self::last_separate_protocol_array(trimmed, 0, found)));
         }
         if let Some(fenced) = Self::fenced_block_body(trimmed)
             && Self::opens_protocol_array(fenced)
         {
-            return Self::extract_json_prefix(fenced);
+            return Ok(Self::extract_json_prefix(fenced)?
+                .map(|found| Self::last_separate_protocol_array(fenced, 0, found)));
         }
 
         if matches!(trimmed.chars().next(), Some('[' | '{'))
@@ -2341,7 +2343,11 @@ impl ChatRunner {
         // reply; arrays quoted further inside it are not tried in its place.
         if let Some(start) = Self::protocol_array_line_start(trimmed) {
             let err = match Self::extract_json_prefix(&trimmed[start..]) {
-                Ok(found) => return Ok(found),
+                Ok(found) => {
+                    return Ok(
+                        found.map(|found| Self::last_separate_protocol_array(trimmed, start, found))
+                    );
+                }
                 Err(err) => err,
             };
             // A separate invalid array, such as an example that ends its own
@@ -2350,7 +2356,9 @@ impl ChatRunner {
             // still never taken for it.
             if let Some(invalid) = Self::extract_balanced_json_like_prefix(&trimmed[start..]) {
                 let rest = &trimmed[start + invalid.len()..];
-                let ends_its_line = rest.trim_start_matches([' ', '\t']).starts_with('\n');
+                let ends_its_line = rest
+                    .trim_start_matches([' ', '\t', '\r'])
+                    .starts_with('\n');
                 if ends_its_line
                     && let Ok(Some(candidate)) = Self::extract_json_candidate(rest)
                     && Self::opens_protocol_array(&candidate)
@@ -2370,6 +2378,42 @@ impl ChatRunner {
         }
 
         Ok(None)
+    }
+
+    /// The reply among separate protocol arrays: `found` opens at `start` in
+    /// `text`, and each complete protocol array that opens after the previous
+    /// one ends replaces it, so the last one wins. Narration may quote an
+    /// example before the reply. Arrays inside a candidate are never tried. The
+    /// live view (`liveStructuredReplyText`) follows the same rule, so the
+    /// reply kept is the one that streamed.
+    pub(super) fn last_separate_protocol_array(text: &str, start: usize, found: String) -> String {
+        let lead = text[start..].len() - text[start..].trim_start().len();
+        let mut end = start + lead + found.len();
+        let mut best = found;
+        while let Some(offset) = Self::next_protocol_opening(&text[end..]) {
+            let at = end + offset;
+            match Self::extract_json_prefix(&text[at..]) {
+                Ok(Some(candidate)) if Self::opens_protocol_array(&candidate) => {
+                    end = at + candidate.len();
+                    best = candidate;
+                }
+                _ => match Self::extract_balanced_json_like_prefix(&text[at..]) {
+                    Some(skipped) => end = at + skipped.len(),
+                    None => break,
+                },
+            }
+        }
+        best
+    }
+
+    /// Where the next protocol array opens: `[`, `{`, then `"`, spaces
+    /// allowed between. The live view looks for the same opening.
+    pub(super) fn next_protocol_opening(text: &str) -> Option<usize> {
+        text.match_indices('[').map(|(index, _)| index).find(|&index| {
+            let rest = text[index + 1..].trim_start();
+            rest.strip_prefix('{')
+                .is_some_and(|rest| rest.trim_start().starts_with('"'))
+        })
     }
 
     /// Whether text opens like a protocol reply: `[`, then `{` after any space.
