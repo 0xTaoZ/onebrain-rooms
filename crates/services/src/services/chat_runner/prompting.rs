@@ -2373,6 +2373,11 @@ impl ChatRunner {
             if matches!(ch, '[' | '{')
                 && let Ok(Some(candidate)) = Self::extract_json_prefix(&trimmed[index..])
             {
+                if Self::opens_protocol_array(&candidate) {
+                    return Ok(Some(Self::last_separate_protocol_array(
+                        trimmed, index, candidate,
+                    )));
+                }
                 return Ok(Some(candidate));
             }
         }
@@ -2381,9 +2386,10 @@ impl ChatRunner {
     }
 
     /// The reply among separate protocol arrays: `found` opens at `start` in
-    /// `text`, and each complete protocol array that opens after the previous
-    /// one ends replaces it, so the last one wins. Narration may quote an
-    /// example before the reply. Arrays inside a candidate are never tried. The
+    /// `text`, and each later complete array that shows send text replaces
+    /// it, so the last such one wins. Narration may quote an example before
+    /// the reply; data after it (`Metrics: [{"ms":43}]`) shows no send text
+    /// and does not replace it. Arrays inside a candidate are never tried. The
     /// live view (`liveStructuredReplyText`) follows the same rule, so the
     /// reply kept is the one that streamed.
     pub(super) fn last_separate_protocol_array(text: &str, start: usize, found: String) -> String {
@@ -2395,7 +2401,9 @@ impl ChatRunner {
             match Self::extract_json_prefix(&text[at..]) {
                 Ok(Some(candidate)) if Self::opens_protocol_array(&candidate) => {
                     end = at + candidate.len();
-                    best = candidate;
+                    if Self::shows_send_text(&candidate) {
+                        best = candidate;
+                    }
                 }
                 _ => match Self::extract_balanced_json_like_prefix(&text[at..]) {
                     Some(skipped) => end = at + skipped.len(),
@@ -2404,6 +2412,17 @@ impl ChatRunner {
             }
         }
         best
+    }
+
+    /// Whether a protocol array has a send with visible text, the same test
+    /// the live view uses before it lets a later array replace the shown one.
+    pub(super) fn shows_send_text(candidate: &str) -> bool {
+        Self::parse_agent_protocol_messages(candidate).is_ok_and(|messages| {
+            messages.iter().any(|message| {
+                matches!(message.message_type, AgentProtocolMessageType::Send)
+                    && !message.content.trim().is_empty()
+            })
+        })
     }
 
     /// Where the next protocol array opens: `[`, `{`, then `"`, spaces

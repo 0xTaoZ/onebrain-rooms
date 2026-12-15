@@ -118,6 +118,8 @@ export interface Message {
   sourceMessageId?: string;
   /** "Invalid reply, retrying" notice the runner posts before a protocol retry. */
   protocolRetryNotice?: boolean;
+  /** The retry this notice announced was stopped; the notice is hidden. */
+  protocolRetryWithdrawn?: boolean;
   /** The agent's raw text, kept because no retry produced a valid reply. */
   protocolRawFallback?: boolean;
   i18nKey?: string;

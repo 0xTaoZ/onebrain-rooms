@@ -6875,9 +6875,18 @@ async fn a_retry_cut_short_by_a_restart_runs_as_the_retry() {
     );
 
     // A retry the user stopped is withdrawn and never rebuilt.
+    let mut events = runner.subscribe(session_id);
     runner
         .withdraw_protocol_retry_notice(session_id, previous_run)
         .await;
+    // The open chat hears about it, so it can drop the notice.
+    match events.try_recv() {
+        Ok(ChatStreamEvent::MessageUpdated { message }) => assert_eq!(
+            message.meta["protocol"]["retry_scheduled"],
+            serde_json::json!(false)
+        ),
+        other => panic!("expected the withdrawn notice as an update, got {other:?}"),
+    }
     assert!(
         runner
             .pending_protocol_retry(&source, member, "coder")
@@ -6948,6 +6957,23 @@ fn parse_agent_protocol_messages_takes_the_reply_after_a_complete_example() {
     let content = "[{\"type\":\"send\",\"to\":\"you\",\"content\":\"see [{\\\"type\\\":\\\"send\\\"}] here\"}]";
     let messages = ChatRunner::parse_agent_protocol_messages(content).expect("messages");
     assert_eq!(messages[0].content, "see [{\"type\":\"send\"}] here");
+}
+
+#[test]
+fn parse_agent_protocol_messages_keeps_the_reply_over_later_data_and_inline_examples() {
+    // Data after the reply shows no send text, so it does not replace the
+    // reply; the live view keeps "Actual" here too.
+    let content =
+        "[{\"type\":\"send\",\"to\":\"you\",\"content\":\"Actual\"}]\nMetrics: [{\"ms\":43}]";
+    let messages = ChatRunner::parse_agent_protocol_messages(content).expect("messages");
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].content, "Actual");
+
+    // Both arrays inline after text: the later reply wins, as it does live.
+    let content = "Example: [{\"type\":\"send\",\"to\":\"you\",\"content\":\"Example\"}]\nReply: [{\"type\":\"send\",\"to\":\"you\",\"content\":\"Actual\"}]";
+    let messages = ChatRunner::parse_agent_protocol_messages(content).expect("messages");
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].content, "Actual");
 }
 
 #[test]

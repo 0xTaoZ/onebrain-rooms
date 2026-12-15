@@ -432,7 +432,7 @@ impl ChatRunner {
     /// nothing reading the notice later (a restart, the chat view) takes it as
     /// a retry still to run.
     pub(super) async fn withdraw_protocol_retry_notice(&self, session_id: Uuid, run_id: Uuid) {
-        if let Err(err) = sqlx::query(
+        let withdrawn = sqlx::query_as::<_, ChatMessage>(
             "UPDATE chat_messages
              SET meta = json_set(
                      meta,
@@ -441,19 +441,29 @@ impl ChatRunner {
                  )
              WHERE session_id = ?1
                AND json_extract(meta, '$.protocol.mode') = 'protocol_retry'
-               AND json_extract(meta, '$.protocol_retry.current_run_id') = ?2",
+               AND json_extract(meta, '$.protocol_retry.current_run_id') = ?2
+             RETURNING id, session_id, sender_type, sender_id, sender_session_agent_id,
+                       content, mentions, meta, client_op_key, created_at",
         )
         .bind(session_id)
         .bind(run_id.to_string())
-        .execute(&self.db.pool)
-        .await
-        {
-            tracing::warn!(
-                session_id = %session_id,
-                run_id = %run_id,
-                error = %err,
-                "failed to withdraw a stopped protocol retry notice"
-            );
+        .fetch_all(&self.db.pool)
+        .await;
+        match withdrawn {
+            // The open chat drops the "retrying" notice without a reload.
+            Ok(messages) => {
+                for message in messages {
+                    self.emit_message_updated(session_id, message);
+                }
+            }
+            Err(err) => {
+                tracing::warn!(
+                    session_id = %session_id,
+                    run_id = %run_id,
+                    error = %err,
+                    "failed to withdraw a stopped protocol retry notice"
+                );
+            }
         }
     }
 

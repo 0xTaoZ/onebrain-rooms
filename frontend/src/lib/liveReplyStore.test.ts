@@ -96,3 +96,15 @@ assert.equal(
   ),
   'Actual',
 );
+// Data after the reply does not replace it, and inline arrays follow the
+// same rule (backend: `parse_agent_protocol_messages_keeps_the_reply_over_later_data_and_inline_examples`).
+assert.equal(
+  liveStructuredReplyText('[{"type":"send","to":"you","content":"Actual"}]\nMetrics: [{"ms":43}]'),
+  'Actual',
+);
+assert.equal(
+  liveStructuredReplyText(
+    'Example: [{"type":"send","to":"you","content":"Example"}]\nReply: [{"type":"send","to":"you","content":"Actual"}]',
+  ),
+  'Actual',
+);

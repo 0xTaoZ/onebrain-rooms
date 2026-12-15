@@ -5,9 +5,12 @@
  * something is still wrong, so drop it from the list. A notice with no reply
  * after it (the retry still running, or failed) stays, and so does one whose
  * retries all failed and left only the raw text (`protocolRawFallback`).
+ * A notice whose retry the user stopped (`protocolRetryWithdrawn`) announces
+ * a retry that will not come, so it is dropped too.
  */
 export interface RetryNoticeMessage {
   protocolRetryNotice?: boolean;
+  protocolRetryWithdrawn?: boolean;
   protocolRawFallback?: boolean;
   sourceMessageId?: string;
   sessionAgentId?: string;
@@ -31,6 +34,7 @@ export const hideRecoveredRetryNotices = <M extends RetryNoticeMessage>(
       ? `${replier(message)}\u0000${message.sourceMessageId}`
       : null;
     if (message.protocolRetryNotice) {
+      if (message.protocolRetryWithdrawn) continue;
       if (key && answered.has(key)) continue;
     } else if (
       key &&

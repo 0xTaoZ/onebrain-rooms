@@ -4,6 +4,7 @@ import { hideRecoveredRetryNotices } from './protocolRetryNotices';
 type Msg = {
   id: string;
   protocolRetryNotice?: boolean;
+  protocolRetryWithdrawn?: boolean;
   protocolRawFallback?: boolean;
   sourceMessageId?: string;
   sessionAgentId?: string;
@@ -50,5 +51,7 @@ assert.deepEqual(
   ]),
   ['ask', 'notice', 'raw'],
 );
+// A notice whose retry the user stopped is dropped: no retry is coming.
+assert.deepEqual(ids([ask, { ...notice, protocolRetryWithdrawn: true }]), ['ask']);
 
 console.log('protocolRetryNotices tests passed');

@@ -187,6 +187,12 @@ const isProtocolRetryNoticeMeta = (meta: JsonValue | undefined): boolean => {
   return protocol?.mode === 'protocol_retry';
 };
 
+/** A retry notice whose retry the user stopped: no retry is coming. */
+const isWithdrawnProtocolRetryMeta = (meta: JsonValue | undefined): boolean => {
+  const protocol = jsonObject(jsonObject(meta)?.protocol);
+  return protocol?.mode === 'protocol_retry' && protocol.retry_scheduled === false;
+};
+
 /** The agent's raw text kept after every protocol retry failed. */
 const isProtocolRawFallbackMeta = (meta: JsonValue | undefined): boolean => {
   const protocol = jsonObject(jsonObject(meta)?.protocol);
@@ -410,6 +416,7 @@ export const mapMessage = (
     sessionAgentId: sessionAgentIdFromMeta(backend.meta),
     sourceMessageId: sourceMessageIdFromMeta(backend.meta),
     protocolRetryNotice: isProtocolRetryNoticeMeta(backend.meta) || undefined,
+    protocolRetryWithdrawn: isWithdrawnProtocolRetryMeta(backend.meta) || undefined,
     protocolRawFallback: isProtocolRawFallbackMeta(backend.meta) || undefined,
     i18nKey: i18n?.key,
     i18nParams: i18n?.params,
