@@ -3,7 +3,7 @@ use tokio::{
     task::JoinHandle,
 };
 
-use super::{startup_timing, *};
+use super::{protocol::ProtocolRetryInput, startup_timing, *};
 use crate::services::project::source_control::{SourceControlObservedPath, SourceControlService};
 
 pub(super) struct ExitWatcherArgs {
@@ -1041,6 +1041,27 @@ impl ChatRunner {
         snapshot
     }
 
+    /// The error to show for a finished run. A failed run always shows it. A
+    /// run that exited cleanly but said nothing shows it too: a CLI can report
+    /// a failed turn (an unsupported model, say) and still exit with 0, and
+    /// the error then says more than "completed without output".
+    pub(super) fn visible_run_error<'a>(
+        completion_status: RunCompletionStatus,
+        error_content: &'a str,
+        latest_assistant: &str,
+    ) -> Option<&'a str> {
+        if error_content.trim().is_empty() {
+            return None;
+        }
+        match completion_status {
+            RunCompletionStatus::Failed => Some(error_content),
+            RunCompletionStatus::Succeeded if latest_assistant.trim().is_empty() => {
+                Some(error_content)
+            }
+            _ => None,
+        }
+    }
+
     fn reconcile_run_stream_state_from_history(
         state: &mut RunStreamStateSnapshot,
         history: &[LogMsg],
@@ -1795,8 +1816,12 @@ impl ChatRunner {
                             })
                             .await
                             {
-                                Ok(Err(err)) => tracing::warn!(run_id = %run_id, error = %err, "failed to commit team brain changes"),
-                                Err(err) => tracing::warn!(run_id = %run_id, error = %err, "team brain commit task failed"),
+                                Ok(Err(err)) => {
+                                    tracing::warn!(run_id = %run_id, error = %err, "failed to commit team brain changes")
+                                }
+                                Err(err) => {
+                                    tracing::warn!(run_id = %run_id, error = %err, "team brain commit task failed")
+                                }
                                 Ok(Ok(_)) => {}
                             }
                         }
@@ -1965,14 +1990,11 @@ impl ChatRunner {
                             meta["protocol_retry"] = protocol_retry_meta.clone();
                         }
 
-                        let visible_error_content =
-                            if matches!(completion_status, RunCompletionStatus::Failed)
-                                && !error_content.is_empty()
-                            {
-                                Some(error_content.as_str())
-                            } else {
-                                None
-                            };
+                        let visible_error_content = Self::visible_run_error(
+                            completion_status,
+                            &error_content,
+                            &latest_assistant,
+                        );
 
                         if let Some(visible_error_content) = visible_error_content {
                             let summary: String = visible_error_content.chars().take(200).collect();
@@ -2358,38 +2380,22 @@ impl ChatRunner {
                                         }
                                     };
 
-                                    let error_desc =
-                                        detail.as_deref().unwrap_or("Invalid JSON output");
-                                    let retry_content = format!(
-                                        "Your previous response was not a valid JSON array.\n\
-                                     Error: {error_desc}\n\n\
-                                     Retry the same input message below and respond with ONLY a JSON array matching the protocol format.\n\n\
-                                     Previous input message:\n\
-                                     <BEGIN_INPUT_MESSAGE>\n\
-                                     {source_message_content}\n\
-                                     <END_INPUT_MESSAGE>"
-                                    );
-                                    let retry_meta = sqlx::types::Json(serde_json::json!({
-                                        "protocol_retry": {
-                                            "attempt": protocol_retry_attempt + 1,
-                                            "previous_run_id": run_id,
-                                            "error_code": format!("{:?}", code),
+                                    let retry_message = ChatRunner::protocol_retry_message(
+                                        ProtocolRetryInput {
+                                            session_id,
+                                            source_message_id,
+                                            source_message_created_at,
+                                            source_message_content: &source_message_content,
+                                            agent_name: &agent_name,
+                                            attempt: protocol_retry_attempt + 1,
+                                            previous_run_id: run_id,
+                                            error_code: format!("{:?}", code),
+                                            error_desc: detail
+                                                .as_deref()
+                                                .unwrap_or("Invalid JSON output"),
+                                            chain_depth,
                                         },
-                                        "chain_depth": chain_depth,
-                                        "mentions": [agent_name],
-                                    }));
-                                    let retry_message = ChatMessage {
-            client_op_key: None,
-                                        id: source_message_id,
-                                        session_id,
-                                        sender_type: ChatSenderType::System,
-                                        sender_id: None,
-                                        sender_session_agent_id: None,
-                                        content: retry_content,
-                                        mentions: sqlx::types::Json(vec![agent_name.clone()]),
-                                        meta: retry_meta,
-                                        created_at: source_message_created_at,
-                                    };
+                                    );
 
                                     protocol_retry_request = Some((
                                         agent_name.clone(),
@@ -2447,12 +2453,10 @@ impl ChatRunner {
                             } else {
                                 latest_assistant.as_str()
                             };
-                            if let Some(signal) =
-                                executors::logs::api_errors::classify_limit_signal(
-                                    error_type.as_ref(),
-                                    signal_text,
-                                )
-                            {
+                            if let Some(signal) = executors::logs::api_errors::classify_limit_signal(
+                                error_type.as_ref(),
+                                signal_text,
+                            ) {
                                 let _ = db::models::runtime_quota_state::RuntimeQuotaState::record_limit_hit(
                                     &db.pool,
                                     &effective_runner_key,
@@ -2504,17 +2508,15 @@ impl ChatRunner {
                                     }
                                     let quotas =
                                         crate::services::quota::all_quotas_with_db(&db.pool).await;
-                                    if let Some(next_target) =
-                                        failover::pick_next_failover_target(
-                                            failover_ctx.effective_runner,
-                                            failover_ctx.effective_model.as_deref(),
-                                            cfg,
-                                            &quotas,
-                                            &tried_keys,
-                                            false,
-                                            finished_at.timestamp(),
-                                        )
-                                    {
+                                    if let Some(next_target) = failover::pick_next_failover_target(
+                                        failover_ctx.effective_runner,
+                                        failover_ctx.effective_model.as_deref(),
+                                        cfg,
+                                        &quotas,
+                                        &tried_keys,
+                                        false,
+                                        finished_at.timestamp(),
+                                    ) {
                                         let from_label = failover::format_target_label(
                                             failover_ctx.effective_runner,
                                             failover_ctx.effective_model.as_deref(),
@@ -2554,15 +2556,16 @@ impl ChatRunner {
                                             "chain_depth": chain_depth,
                                             "mentions": [agent_name],
                                         });
-                                        if let Ok(notice_msg) = crate::services::chat::create_message(
-                                            &db.pool,
-                                            session_id,
-                                            ChatSenderType::System,
-                                            None,
-                                            notice_text,
-                                            Some(notice_meta),
-                                        )
-                                        .await
+                                        if let Ok(notice_msg) =
+                                            crate::services::chat::create_message(
+                                                &db.pool,
+                                                session_id,
+                                                ChatSenderType::System,
+                                                None,
+                                                notice_text,
+                                                Some(notice_meta),
+                                            )
+                                            .await
                                         {
                                             runner.emit_message_new(session_id, notice_msg.clone());
                                             let mut failover_msg = notice_msg;
@@ -2661,19 +2664,72 @@ impl ChatRunner {
                         let delivery_service = QueuedMessageService::new();
                         let current_delivery =
                             delivery_service.find_by_run_id(&db.pool, run_id).await;
-                        let (finalization_applied, next_queued_entry) = match current_delivery {
+                        // Stop pressed after the CLI exited still stops: no
+                        // protocol retry starts behind the user's back.
+                        if protocol_retry_request.is_some()
+                            && matches!(
+                                &current_delivery,
+                                Ok(Some(delivery)) if delivery.status == QueuedMessageStatus::Stopping
+                            )
+                        {
+                            tracing::info!(
+                                session_id = %session_id,
+                                run_id = %run_id,
+                                "protocol retry dropped because the run was stopped"
+                            );
+                            protocol_retry_request = None;
+                            runner.withdraw_protocol_retry_notice(session_id, run_id).await;
+                        }
+                        let finalization_mode = delivery_finalization(
+                            protocol_retry_request.is_some(),
+                            quota_failover_request.is_some(),
+                        );
+                        let (finalization_applied, mut next_queued_entry) = match current_delivery {
                             Ok(Some(delivery)) if final_state == ChatSessionAgentState::Idle => {
-                                match delivery_service
-                                    .finalize_completed_run_cas(
-                                        &db.pool,
-                                        run_id,
-                                        session_agent_id,
-                                        delivery.revision,
-                                        protocol_retry_request.is_none()
-                                            && quota_failover_request.is_none(),
-                                    )
-                                    .await
-                                {
+                                let finalization =
+                                    if finalization_mode == DeliveryFinalization::RequeueForRetry {
+                                        // Stop can still land after the read above; the
+                                        // run then finishes stopping instead of retrying.
+                                        match delivery_service
+                                            .rearm_for_retry_unless_stopped(
+                                                &db.pool,
+                                                run_id,
+                                                session_agent_id,
+                                                delivery.revision,
+                                            )
+                                            .await
+                                        {
+                                            Ok((finalization, retry_dropped)) => {
+                                                if retry_dropped {
+                                                    tracing::info!(
+                                                        session_id = %session_id,
+                                                        run_id = %run_id,
+                                                        "protocol retry dropped because the run was stopped"
+                                                    );
+                                                    protocol_retry_request = None;
+                                                    runner
+                                                        .withdraw_protocol_retry_notice(
+                                                            session_id, run_id,
+                                                        )
+                                                        .await;
+                                                }
+                                                Ok(finalization)
+                                            }
+                                            Err(err) => Err(err),
+                                        }
+                                    } else {
+                                        delivery_service
+                                            .finalize_completed_run_cas(
+                                                &db.pool,
+                                                run_id,
+                                                session_agent_id,
+                                                delivery.revision,
+                                                finalization_mode
+                                                    == DeliveryFinalization::CompleteAndClaimNext,
+                                            )
+                                            .await
+                                    };
+                                match finalization {
                                     Ok(finalization) => (finalization.applied, finalization.next),
                                     Err(err) => {
                                         tracing::warn!(
@@ -2904,6 +2960,8 @@ impl ChatRunner {
                                     agent_name = %retry_agent_name,
                                     "dispatching protocol retry after current run reached idle"
                                 );
+                                // The finalizer claimed the delivery for this retry.
+                                let retry_delivery = next_queued_entry.take();
                                 let retry_member = runner
                                     .resolve_session_agent_by_id(session_id, session_agent_id)
                                     .await;
@@ -2930,7 +2988,9 @@ impl ChatRunner {
                                                     .run_agent_internal(
                                                         AgentRunTarget {
                                                             member,
-                                                            claimed_queue_id: None,
+                                                            claimed_queue_id: retry_delivery
+                                                                .as_ref()
+                                                                .map(|delivery| delivery.id),
                                                         },
                                                         &retry_message,
                                                         retry_track_source,
@@ -2952,6 +3012,29 @@ impl ChatRunner {
                                         error = %err,
                                         "protocol retry run failed to dispatch"
                                     );
+                                    // Release the held delivery, or the member's
+                                    // queue would wait behind it forever.
+                                    if let Some(delivery) = retry_delivery
+                                        && let Err(err) = delivery_service
+                                            .transition_status_cas(
+                                                &db.pool,
+                                                delivery.id,
+                                                delivery.revision,
+                                                QueuedMessageStatus::Starting,
+                                                QueuedMessageStatus::Cancelled,
+                                            )
+                                            .await
+                                    {
+                                        tracing::warn!(
+                                            session_id = %session_id,
+                                            delivery_id = %delivery.id,
+                                            error = %err,
+                                            "failed to release the protocol retry's delivery"
+                                        );
+                                    }
+                                    runner
+                                        .emit_member_queue_update(session_id, session_agent_id)
+                                        .await;
                                 }
                                 break;
                             }
@@ -4591,5 +4674,33 @@ mod tests {
         assert_eq!(state.assistant_update_count, 2);
         assert_eq!(state.error_content, "newer error");
         assert_eq!(state.error_update_count, 2);
+    }
+}
+
+/// What a finished run does with its delivery.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum DeliveryFinalization {
+    /// Done; the member's next queued message may start.
+    CompleteAndClaimNext,
+    /// Done, but a quota failover runs next, so queued messages wait for it.
+    CompleteAndHold,
+    /// Back to queued: a protocol retry runs the same message again and must
+    /// find its delivery open, or the ledger drops the retry as handled.
+    RequeueForRetry,
+}
+
+/// A protocol retry reruns the source message itself. A quota failover runs a
+/// new notice message with its own delivery, so the original is completed:
+/// requeued, it would run a second time on the agent that is out of quota.
+pub(super) fn delivery_finalization(
+    protocol_retry: bool,
+    quota_failover: bool,
+) -> DeliveryFinalization {
+    if protocol_retry {
+        DeliveryFinalization::RequeueForRetry
+    } else if quota_failover {
+        DeliveryFinalization::CompleteAndHold
+    } else {
+        DeliveryFinalization::CompleteAndClaimNext
     }
 }

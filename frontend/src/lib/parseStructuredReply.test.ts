@@ -257,6 +257,27 @@ ok(
 ok('extract: empty content', extractArtifactPaths('').length === 0);
 
 
+// ---- misnamed content fields ----------------------------------------------
+{
+  const reply = parseStructuredAgentReply(
+    JSON.stringify([
+      { type: 'send', to: 'user', text: '修好了' },
+      { type: 'artifact', files: ['src/a.ts'] },
+      { type: 'conclusion', text: '完成' },
+    ]),
+  );
+  ok('text/files stand in for content', reply.kind === 'structured', reply);
+  if (reply.kind === 'structured') {
+    ok('send text becomes the reply', reply.replyText === '修好了', reply);
+    ok(
+      'files become artifacts',
+      reply.artifacts.map((a) => a.path).join() === 'src/a.ts',
+      reply.artifacts,
+    );
+    ok('conclusion text kept', reply.conclusion === '完成', reply);
+  }
+}
+
 // ---- Result ----------------------------------------------------------------
 if (failures > 0) {
   // eslint-disable-next-line no-console

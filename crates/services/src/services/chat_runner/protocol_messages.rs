@@ -9,6 +9,16 @@ pub(crate) enum AgentProtocolMessageType {
     WorkflowGenerate,
 }
 
+/// The keys an `AgentProtocolMessage` item may carry, as serialized. Kept in
+/// step with the struct by a test; the quote repair uses it to tell a real
+/// next field from a key quoted inside a content string.
+pub(crate) const AGENT_PROTOCOL_MESSAGE_KEYS: &[&str] =
+    &["type", "to", "intent", "plan_check", "content", "design_doc_path"];
+
+/// Keys an agent sometimes uses instead of `content`, in the order they are
+/// taken when `content` is missing.
+pub(crate) const PROTOCOL_CONTENT_ALIASES: &[&str] = &["text", "message", "body", "files", "paths"];
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct AgentProtocolMessage {
     #[serde(rename = "type")]

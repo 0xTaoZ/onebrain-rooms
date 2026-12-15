@@ -661,6 +661,101 @@ impl QueuedMessageService {
         })
     }
 
+    /// Like [`Self::finalize_completed_run_cas`], for a run whose message is
+    /// about to run again as a protocol retry. The delivery is not completed:
+    /// the ledger allows one delivery per message and member, so a completed
+    /// one would make the retry look already handled and drop it without a
+    /// trace. It is claimed for the retry instead and returned in `next`; the
+    /// caller must start the retry with it, or release it.
+    pub async fn rearm_completed_run_for_retry_cas(
+        &self,
+        pool: &SqlitePool,
+        run_id: Uuid,
+        session_agent_id: Uuid,
+        expected_delivery_revision: i64,
+    ) -> Result<RunQueueFinalization, sqlx::Error> {
+        let session_id = ChatSessionAgent::find_by_id(pool, session_agent_id)
+            .await?
+            .ok_or(sqlx::Error::RowNotFound)?
+            .session_id;
+        let mut transaction = pool.begin().await?;
+        let updated_agent = ChatSessionAgent::update_state_for_run_in_transaction(
+            &mut transaction,
+            session_agent_id,
+            run_id,
+            ChatSessionAgentState::Idle,
+        )
+        .await?;
+        let rearmed = if updated_agent.is_some() {
+            ChatMessageQueue::rearm_by_run_cas_in_transaction(
+                &mut transaction,
+                run_id,
+                expected_delivery_revision,
+            )
+            .await?
+        } else {
+            None
+        };
+        let Some(rearmed) = rearmed else {
+            transaction.rollback().await?;
+            let runtime_revision = self.current_runtime_revision(pool, session_id).await?;
+            return Ok(RunQueueFinalization {
+                applied: false,
+                next: None,
+                runtime_revision,
+            });
+        };
+        let runtime_revision =
+            ChatMessageQueue::current_runtime_revision_in_transaction(&mut transaction, session_id)
+                .await?;
+        transaction.commit().await?;
+        Ok(RunQueueFinalization {
+            applied: true,
+            next: Some(Self::from_row(rearmed)),
+            runtime_revision,
+        })
+    }
+
+    /// Hand a finished run's delivery to its protocol retry, unless Stop got
+    /// there first. Stop can land between reading the delivery and the rearm
+    /// CAS; the CAS then misses, and the run must still finish stopping, or the
+    /// delivery stays `stopping` and blocks the member's queue. Returns the
+    /// finalization and whether the retry was dropped for a stop.
+    pub async fn rearm_for_retry_unless_stopped(
+        &self,
+        pool: &SqlitePool,
+        run_id: Uuid,
+        session_agent_id: Uuid,
+        expected_delivery_revision: i64,
+    ) -> Result<(RunQueueFinalization, bool), sqlx::Error> {
+        let rearmed = self
+            .rearm_completed_run_for_retry_cas(
+                pool,
+                run_id,
+                session_agent_id,
+                expected_delivery_revision,
+            )
+            .await?;
+        if rearmed.applied {
+            return Ok((rearmed, false));
+        }
+        match self.find_by_run_id(pool, run_id).await? {
+            Some(delivery) if delivery.status == QueuedMessageStatus::Stopping => {
+                let stopped = self
+                    .finalize_completed_run_cas(
+                        pool,
+                        run_id,
+                        session_agent_id,
+                        delivery.revision,
+                        true,
+                    )
+                    .await?;
+                Ok((stopped, true))
+            }
+            _ => Ok((rearmed, false)),
+        }
+    }
+
     /// Atomically move the member to dead and finalize the queue row guarded by `run_id`.
     pub async fn finalize_failed_run(
         &self,
@@ -1951,6 +2046,134 @@ mod tests {
             .expect("repeat stale finalization");
         assert!(!stale.applied);
         assert!(stale.next.is_none());
+    }
+
+    #[tokio::test]
+    async fn stop_between_the_read_and_the_retry_rearm_still_finishes_the_stop() {
+        let pool = setup_pool().await;
+        let service = QueuedMessageService::new();
+        let member = Uuid::new_v4();
+        let first_data = sample_create(member);
+        insert_running_member(&pool, member, &first_data).await;
+        service
+            .create_queued(&pool, &first_data)
+            .await
+            .expect("create first queue row");
+        let claimed = service
+            .claim_next(&pool, member)
+            .await
+            .expect("claim first")
+            .expect("first claimed");
+        let run_id = Uuid::new_v4();
+        // The runtime reads the delivery while it is still running...
+        let observed = service
+            .bind_run(&pool, claimed.id, run_id)
+            .await
+            .expect("bind run")
+            .expect("run bound");
+        assert_eq!(observed.status, QueuedMessageStatus::Running);
+        let later = service
+            .create_queued(&pool, &sample_create(member))
+            .await
+            .expect("create later queue row");
+        // ...then Stop lands before the rearm CAS.
+        let stopping = service
+            .transition_run_to_stopping_cas(
+                &pool,
+                observed.id,
+                observed.revision,
+                QueuedMessageStatus::Running,
+                run_id,
+                member,
+            )
+            .await
+            .expect("stop CAS")
+            .expect("stop applied")
+            .delivery;
+        assert_eq!(stopping.status, QueuedMessageStatus::Stopping);
+
+        // A stopping delivery is never rearmed, even at its current revision.
+        let direct = service
+            .rearm_completed_run_for_retry_cas(&pool, run_id, member, stopping.revision)
+            .await
+            .expect("rearm on stopping is handled");
+        assert!(!direct.applied);
+
+        let (finalization, retry_dropped) = service
+            .rearm_for_retry_unless_stopped(&pool, run_id, member, observed.revision)
+            .await
+            .expect("finalize after the missed rearm");
+        assert!(retry_dropped);
+        assert!(finalization.applied);
+        let stopped = service
+            .find_by_run_id(&pool, run_id)
+            .await
+            .expect("load stopped delivery")
+            .expect("stopped delivery");
+        assert_eq!(stopped.status, QueuedMessageStatus::Completed);
+        // The queue moves on to the next message instead of staying blocked.
+        assert_eq!(finalization.next.map(|next| next.id), Some(later.id));
+    }
+
+    #[tokio::test]
+    async fn a_retried_run_hands_its_delivery_to_the_retry_without_queueing_it() {
+        let pool = setup_pool().await;
+        let service = QueuedMessageService::new();
+        let member = Uuid::new_v4();
+        let first_data = sample_create(member);
+        insert_running_member(&pool, member, &first_data).await;
+        let first = service
+            .create_queued(&pool, &first_data)
+            .await
+            .expect("create first queue row");
+        let claimed = service
+            .claim_next(&pool, member)
+            .await
+            .expect("claim first")
+            .expect("first claimed");
+        let run_id = Uuid::new_v4();
+        let running = service
+            .bind_run(&pool, claimed.id, run_id)
+            .await
+            .expect("bind run")
+            .expect("run bound");
+        // A later message waits behind the run.
+        service
+            .create_queued(&pool, &sample_create(member))
+            .await
+            .expect("create later queue row");
+
+        let stale = service
+            .rearm_completed_run_for_retry_cas(&pool, run_id, member, running.revision - 1)
+            .await
+            .expect("stale CAS is handled");
+        assert!(!stale.applied);
+
+        let rearmed = service
+            .rearm_completed_run_for_retry_cas(&pool, run_id, member, running.revision)
+            .await
+            .expect("rearm for retry");
+        assert!(rearmed.applied);
+        let retry = rearmed.next.expect("the retry gets the delivery");
+        assert_eq!(retry.id, first.id);
+        assert_eq!(retry.status, QueuedMessageStatus::Starting);
+        assert!(retry.run_id.is_none());
+
+        // Nothing else can claim it, or the later message, before the retry runs.
+        assert!(
+            service
+                .claim_next(&pool, member)
+                .await
+                .expect("claim while the retry holds the delivery")
+                .is_none()
+        );
+        // Dispatching the same message again finds the held delivery.
+        let again = service
+            .create_queued(&pool, &first_data)
+            .await
+            .expect("retry delivery");
+        assert_eq!(again.id, first.id);
+        assert_eq!(again.status, QueuedMessageStatus::Starting);
     }
 
     #[tokio::test]

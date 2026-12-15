@@ -1466,17 +1466,27 @@ impl ChatRunner {
             Ok(messages) => Ok(messages),
             Err(err) if err.code != ChatProtocolNoticeCode::InvalidJson => Err(err),
             Err(_) => {
-                let repaired_json =
-                    Self::repair_relaxed_protocol_json_string_quotes(&normalized_json);
-                if repaired_json == normalized_json {
-                    return Err(strict_error);
+                // Protocol-aware first: a quote ends a value only before a
+                // protocol key. If that cannot make the whole array valid (an
+                // unknown extra field, say), any following key counts.
+                let mut last_error = None;
+                for any_key_closes in [false, true] {
+                    let repaired_json = Self::repair_relaxed_protocol_json_string_quotes(
+                        &normalized_json,
+                        any_key_closes,
+                    );
+                    if repaired_json == normalized_json {
+                        continue;
+                    }
+                    match Self::parse_agent_protocol_messages_from_json(&repaired_json) {
+                        Ok(messages) => return Ok(messages),
+                        Err(err) if err.code != ChatProtocolNoticeCode::InvalidJson => {
+                            last_error.get_or_insert(err);
+                        }
+                        Err(_) => {}
+                    }
                 }
-
-                match Self::parse_agent_protocol_messages_from_json(&repaired_json) {
-                    Ok(messages) => Ok(messages),
-                    Err(err) if err.code != ChatProtocolNoticeCode::InvalidJson => Err(err),
-                    Err(_) => Err(strict_error),
-                }
+                Err(last_error.unwrap_or(strict_error))
             }
         }
     }
@@ -1484,12 +1494,15 @@ impl ChatRunner {
     pub(crate) fn parse_agent_protocol_messages_from_json(
         json_str: &str,
     ) -> Result<Vec<AgentProtocolMessage>, AgentProtocolError> {
-        let raw: serde_json::Value =
+        let mut raw: serde_json::Value =
             serde_json::from_str(json_str).map_err(Self::invalid_json_error)?;
-        let messages = match &raw {
-            serde_json::Value::Array(_) => {
-                serde_json::from_str::<Vec<AgentProtocolMessage>>(json_str)
-                    .map_err(Self::invalid_json_error)?
+        let messages = match &mut raw {
+            serde_json::Value::Array(items) => {
+                Self::rename_protocol_content_aliases(items);
+                serde_json::from_value::<Vec<AgentProtocolMessage>>(serde_json::Value::Array(
+                    std::mem::take(items),
+                ))
+                .map_err(Self::invalid_json_error)?
             }
             _ => {
                 return Err(AgentProtocolError {
@@ -1506,8 +1519,29 @@ impl ChatRunner {
         Self::validate_agent_protocol_messages(messages)
     }
 
+    /// Agents sometimes name the body `text`, `message` or `body`, or an
+    /// artifact's paths `files`. When an item has no `content`, take the
+    /// first of those as its content instead of dropping the whole reply.
+    fn rename_protocol_content_aliases(items: &mut [serde_json::Value]) {
+        const ALIASES: &[&str] = PROTOCOL_CONTENT_ALIASES;
+        for item in items {
+            let Some(object) = item.as_object_mut() else {
+                continue;
+            };
+            if object.contains_key("content") {
+                continue;
+            }
+            if let Some(value) = ALIASES.iter().find_map(|key| object.remove(*key)) {
+                object.insert("content".to_string(), value);
+            }
+        }
+    }
+
     pub(super) fn extract_relaxed_json_from_content(content: &str) -> Option<String> {
         let trimmed = content.trim();
+        if let Some(whole) = Self::whole_protocol_array(trimmed) {
+            return Some(whole.to_string());
+        }
         if matches!(trimmed.chars().next(), Some('[' | '{'))
             && let Some(candidate) = Self::extract_balanced_json_like_prefix(trimmed)
         {
@@ -1683,7 +1717,12 @@ impl ChatRunner {
         normalized
     }
 
-    pub(super) fn repair_relaxed_protocol_json_string_quotes(content: &str) -> String {
+    /// `any_key_closes`: a value's quote followed by `, "key":` closes it for
+    /// any key, not only a protocol key or content alias.
+    pub(super) fn repair_relaxed_protocol_json_string_quotes(
+        content: &str,
+        any_key_closes: bool,
+    ) -> String {
         #[derive(Clone, Copy)]
         enum Scope {
             Array,
@@ -1709,6 +1748,10 @@ impl ChatRunner {
         let mut index = 0usize;
         let mut in_string: Option<StringRole> = None;
         let mut escaped = false;
+        // Keys seen in each open scope (empty for arrays), and where the key
+        // being read starts in `repaired`.
+        let mut scope_keys: Vec<Vec<String>> = Vec::new();
+        let mut key_start = 0usize;
 
         while index < content.len() {
             let Some(ch) = content[index..].chars().next() else {
@@ -1733,13 +1776,25 @@ impl ChatRunner {
                         let next_non_ws = Self::next_non_whitespace_char(content, next);
                         let closes_string = match role {
                             StringRole::Key => next_non_ws == Some(':'),
-                            StringRole::Value => {
-                                matches!(next_non_ws, Some(',' | '}' | ']'))
-                                    || next_non_ws.is_none()
-                            }
+                            StringRole::Value => Self::value_string_closes(
+                                content,
+                                next,
+                                any_key_closes,
+                                match scopes.last() {
+                                    Some(Scope::Object { .. }) => {
+                                        Some(scope_keys.last().map_or(&[][..], Vec::as_slice))
+                                    }
+                                    _ => None,
+                                },
+                            ),
                         };
 
                         if closes_string {
+                            if matches!(role, StringRole::Key)
+                                && let Some(keys) = scope_keys.last_mut()
+                            {
+                                keys.push(repaired[key_start + 1..].to_string());
+                            }
                             repaired.push(ch);
                             if let Some(Scope::Object { phase }) = scopes.last_mut() {
                                 match role {
@@ -1776,6 +1831,7 @@ impl ChatRunner {
                     scopes.push(Scope::Object {
                         phase: ObjectPhase::ExpectKeyOrEnd,
                     });
+                    scope_keys.push(Vec::new());
                 }
                 '[' => {
                     if let Some(Scope::Object { phase }) = scopes.last_mut()
@@ -1785,10 +1841,12 @@ impl ChatRunner {
                     }
                     repaired.push(ch);
                     scopes.push(Scope::Array);
+                    scope_keys.push(Vec::new());
                 }
                 '}' | ']' => {
                     repaired.push(ch);
                     scopes.pop();
+                    scope_keys.pop();
                 }
                 '"' => {
                     let role = match scopes.last() {
@@ -1797,6 +1855,7 @@ impl ChatRunner {
                         }) => StringRole::Key,
                         _ => StringRole::Value,
                     };
+                    key_start = repaired.len();
                     repaired.push(ch);
                     in_string = Some(role);
                 }
@@ -1831,6 +1890,70 @@ impl ChatRunner {
         }
 
         repaired
+    }
+
+    /// Whether a `"` inside a value string, followed by `content[after..]`,
+    /// ends the string. A bare `,` `}` or `]` is not enough: quoted text such
+    /// as `"PingFang TC", sans-serif`, `"a"]` or `{"a": "1", "b": "2"}` would
+    /// end the string early. The quote must be followed by what can follow a
+    /// value in the protocol:
+    /// - in an item (`object_keys` is the keys it has so far), `,` then a
+    ///   protocol key it does not have yet and `:`, or `}` then the next item
+    ///   (`,` + `{`) or the array's closing `]` at the end. Items are flat, so
+    ///   nothing else can follow their `}`;
+    /// - in an array (`object_keys` is None), `,` then a value, or `]` then
+    ///   `,` `}` `]` or the end.
+    pub(super) fn value_string_closes(
+        content: &str,
+        after: usize,
+        any_key_closes: bool,
+        object_keys: Option<&[String]>,
+    ) -> bool {
+        let at = Self::skip_json_whitespace(content, after);
+        let Some(ch) = content[at..].chars().next() else {
+            return true;
+        };
+        let rest = Self::skip_json_whitespace(content, at + ch.len_utf8());
+        let follows = &content[rest..];
+        match (ch, object_keys) {
+            (',', Some(keys)) => Self::object_key_at(follows).is_some_and(|key| {
+                (any_key_closes
+                    || AGENT_PROTOCOL_MESSAGE_KEYS.contains(&key)
+                    || PROTOCOL_CONTENT_ALIASES.contains(&key))
+                    && !keys.iter().any(|seen| seen == key)
+            }),
+            ('}', Some(_)) => {
+                follows.is_empty()
+                    || follows
+                        .strip_prefix(']')
+                        .is_some_and(|tail| matches!(tail.trim(), "" | "```"))
+                    || follows
+                        .strip_prefix(',')
+                        .is_some_and(|tail| tail.trim_start().starts_with('{'))
+            }
+            (',', None) => matches!(
+                follows.chars().next(),
+                Some('"' | '{' | '[' | '-' | '0'..='9' | 't' | 'f' | 'n')
+            ),
+            (']', None) => {
+                follows.is_empty()
+                    || matches!(follows.chars().next(), Some(',' | '}' | ']'))
+            }
+            _ => false,
+        }
+    }
+
+    /// The key text starts with: `"identifier"` then `:`.
+    pub(super) fn object_key_at(text: &str) -> Option<&str> {
+        let rest = text.strip_prefix('"')?;
+        let end = rest.find('"')?;
+        let key = &rest[..end];
+        (!key.is_empty()
+            && key
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+            && rest[end + 1..].trim_start().starts_with(':'))
+        .then_some(key)
     }
 
     pub(super) fn find_json_string_end(content: &str, start: usize) -> Option<usize> {
@@ -2017,6 +2140,16 @@ impl ChatRunner {
 
     pub(super) fn normalize_protocol_send_intent(intent: &str) -> Option<String> {
         let normalized = intent.trim().to_ascii_lowercase();
+        // Common near-misses map onto the allowed set, so one stray word does
+        // not throw away an otherwise valid reply.
+        let normalized = match normalized.as_str() {
+            "review" | "ask" | "question" => "request".to_string(),
+            "answer" | "response" | "respond" => "reply".to_string(),
+            "fyi" | "info" | "inform" | "update" | "notice" => "notify".to_string(),
+            "blocked" | "block" => "blocker".to_string(),
+            "approve" | "approved" | "ack" | "acknowledge" => "confirm".to_string(),
+            _ => normalized,
+        };
         if PROTOCOL_SEND_INTENT_VALUES.contains(&normalized.as_str()) {
             Some(normalized)
         } else {
@@ -2167,6 +2300,21 @@ impl ChatRunner {
         content: &str,
     ) -> Result<Option<String>, serde_json::Error> {
         let trimmed = content.trim();
+        // A reply that opens a protocol array (`[` then `{`) is that array. If
+        // it does not parse, report it as invalid so the relaxed repair runs,
+        // rather than scanning on and taking a `{...}` or `[...]` quoted in
+        // its content for the reply.
+        if Self::opens_protocol_array(trimmed) {
+            return Ok(Self::extract_json_prefix(trimmed)?
+                .map(|found| Self::last_separate_protocol_array(trimmed, 0, found)));
+        }
+        if let Some(fenced) = Self::fenced_block_body(trimmed)
+            && Self::opens_protocol_array(fenced)
+        {
+            return Ok(Self::extract_json_prefix(fenced)?
+                .map(|found| Self::last_separate_protocol_array(fenced, 0, found)));
+        }
+
         if matches!(trimmed.chars().next(), Some('[' | '{'))
             && let Ok(Some(candidate)) = Self::extract_json_prefix(trimmed)
         {
@@ -2191,15 +2339,160 @@ impl ChatRunner {
             }
         }
 
+        // After a preface, the first line that opens a protocol array is the
+        // reply; arrays quoted further inside it are not tried in its place.
+        if let Some(start) = Self::protocol_array_line_start(trimmed) {
+            let err = match Self::extract_json_prefix(&trimmed[start..]) {
+                Ok(found) => {
+                    return Ok(
+                        found.map(|found| Self::last_separate_protocol_array(trimmed, start, found))
+                    );
+                }
+                Err(err) => err,
+            };
+            // A separate invalid array, such as an example that ends its own
+            // line, does not hide a protocol reply after it. Only text after
+            // that array's end is tried, so arrays quoted inside a reply are
+            // still never taken for it.
+            if let Some(invalid) = Self::extract_balanced_json_like_prefix(&trimmed[start..]) {
+                let rest = &trimmed[start + invalid.len()..];
+                let ends_its_line = rest
+                    .trim_start_matches([' ', '\t', '\r'])
+                    .starts_with('\n');
+                if ends_its_line
+                    && let Ok(Some(candidate)) = Self::extract_json_candidate(rest)
+                    && Self::opens_protocol_array(&candidate)
+                {
+                    return Ok(Some(candidate));
+                }
+            }
+            return Err(err);
+        }
+
         for (index, ch) in trimmed.char_indices() {
             if matches!(ch, '[' | '{')
                 && let Ok(Some(candidate)) = Self::extract_json_prefix(&trimmed[index..])
             {
+                if Self::opens_protocol_array(&candidate) {
+                    return Ok(Some(Self::last_separate_protocol_array(
+                        trimmed, index, candidate,
+                    )));
+                }
                 return Ok(Some(candidate));
             }
         }
 
         Ok(None)
+    }
+
+    /// The reply among separate protocol arrays: `found` opens at `start` in
+    /// `text`, and each later complete array that shows send text replaces
+    /// it, so the last such one wins. Narration may quote an example before
+    /// the reply; data after it (`Metrics: [{"ms":43}]`) shows no send text
+    /// and does not replace it. Arrays inside a candidate are never tried. The
+    /// live view (`liveStructuredReplyText`) follows the same rule, so the
+    /// reply kept is the one that streamed.
+    pub(super) fn last_separate_protocol_array(text: &str, start: usize, found: String) -> String {
+        let lead = text[start..].len() - text[start..].trim_start().len();
+        let mut end = start + lead + found.len();
+        let mut best = found;
+        while let Some(offset) = Self::next_protocol_opening(&text[end..]) {
+            let at = end + offset;
+            match Self::extract_json_prefix(&text[at..]) {
+                Ok(Some(candidate)) if Self::opens_protocol_array(&candidate) => {
+                    end = at + candidate.len();
+                    if Self::shows_send_text(&candidate) {
+                        best = candidate;
+                    }
+                }
+                _ => match Self::extract_balanced_json_like_prefix(&text[at..]) {
+                    Some(skipped) => end = at + skipped.len(),
+                    None => break,
+                },
+            }
+        }
+        best
+    }
+
+    /// Whether a protocol array has a send with visible text, the same test
+    /// the live view uses before it lets a later array replace the shown one.
+    pub(super) fn shows_send_text(candidate: &str) -> bool {
+        Self::parse_agent_protocol_messages(candidate).is_ok_and(|messages| {
+            messages.iter().any(|message| {
+                matches!(message.message_type, AgentProtocolMessageType::Send)
+                    && !message.content.trim().is_empty()
+            })
+        })
+    }
+
+    /// Where the next protocol array opens: `[`, `{`, then `"`, spaces
+    /// allowed between. The live view looks for the same opening.
+    pub(super) fn next_protocol_opening(text: &str) -> Option<usize> {
+        text.match_indices('[').map(|(index, _)| index).find(|&index| {
+            let rest = text[index + 1..].trim_start();
+            rest.strip_prefix('{')
+                .is_some_and(|rest| rest.trim_start().starts_with('"'))
+        })
+    }
+
+    /// Whether text opens like a protocol reply: `[`, then `{` after any space.
+    pub(super) fn opens_protocol_array(text: &str) -> bool {
+        let text = text.trim_start();
+        text.starts_with('[') && text[1..].trim_start().starts_with('{')
+    }
+
+    /// The body of the first fenced block (```json or ```) that opens a line,
+    /// up to the last closing fence, trimmed. None when there is no fence. A
+    /// fence inside a JSON string is written `\n```json` (escaped newline),
+    /// so it never opens a line and is not taken for the reply's fence.
+    pub(super) fn fenced_block_body(text: &str) -> Option<&str> {
+        let line_fence = |label: &str| {
+            text.match_indices(label)
+                .map(|(start, _)| start)
+                .find(|&start| start == 0 || text[..start].ends_with('\n'))
+        };
+        let (start, label_len) = match line_fence("```json") {
+            Some(start) => (start, 7),
+            None => (line_fence("```")?, 3),
+        };
+        let body_start = start + label_len;
+        let rest = &text[body_start..];
+        let body = match rest.rfind("```") {
+            Some(end) => &rest[..end],
+            None => rest,
+        };
+        Some(body.trim())
+    }
+
+    /// Where the first line that opens a protocol array starts (a line whose
+    /// text begins `[` then `{`). JSON strings escape their newlines, so a
+    /// quoted array never starts a line.
+    pub(super) fn protocol_array_line_start(text: &str) -> Option<usize> {
+        let mut start = 0usize;
+        for line in text.split_inclusive('\n') {
+            let indent = line.len() - line.trim_start().len();
+            if Self::opens_protocol_array(line) {
+                return Some(start + indent);
+            }
+            start += line.len();
+        }
+        None
+    }
+
+    /// The whole reply when it is one protocol array, bare, fenced or after a
+    /// preface: it opens with `[` and `{` and ends with `]`. Taken whole,
+    /// without counting brackets first, so quotes the repair has yet to escape
+    /// cannot cut it.
+    pub(super) fn whole_protocol_array(text: &str) -> Option<&str> {
+        let text = text.trim();
+        let body = if Self::opens_protocol_array(text) {
+            text
+        } else if let Some(fenced) = Self::fenced_block_body(text) {
+            fenced
+        } else {
+            &text[Self::protocol_array_line_start(text)?..]
+        };
+        (Self::opens_protocol_array(body) && body.ends_with(']')).then_some(body)
     }
 
     pub(super) fn extract_json_prefix(content: &str) -> Result<Option<String>, serde_json::Error> {

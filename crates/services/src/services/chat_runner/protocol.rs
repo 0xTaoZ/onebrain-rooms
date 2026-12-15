@@ -315,6 +315,158 @@ impl ChatRunner {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// The message a protocol retry runs: the same source message, asking for
+    /// the reply again with the reason the last one was rejected.
+    pub(super) fn protocol_retry_message(input: ProtocolRetryInput<'_>) -> ChatMessage {
+        let ProtocolRetryInput {
+            session_id,
+            source_message_id,
+            source_message_created_at,
+            source_message_content,
+            agent_name,
+            attempt,
+            previous_run_id,
+            error_code,
+            error_desc,
+            chain_depth,
+        } = input;
+        let content = format!(
+            "Your previous response was not a valid JSON array.\n\
+             Error: {error_desc}\n\n\
+             Retry the same input message below and respond with ONLY a JSON array matching the protocol format.\n\n\
+             Previous input message:\n\
+             <BEGIN_INPUT_MESSAGE>\n\
+             {source_message_content}\n\
+             <END_INPUT_MESSAGE>"
+        );
+        ChatMessage {
+            client_op_key: None,
+            id: source_message_id,
+            session_id,
+            sender_type: ChatSenderType::System,
+            sender_id: None,
+            sender_session_agent_id: None,
+            content,
+            mentions: sqlx::types::Json(vec![agent_name.to_string()]),
+            meta: sqlx::types::Json(serde_json::json!({
+                "protocol_retry": {
+                    "attempt": attempt,
+                    "previous_run_id": previous_run_id,
+                    "error_code": error_code,
+                },
+                "chain_depth": chain_depth,
+                "mentions": [agent_name],
+            })),
+            created_at: source_message_created_at,
+        }
+    }
+
+    /// After a restart, a delivery whose last run asked for a protocol retry
+    /// runs that retry, not the original message again. The retry is rebuilt
+    /// from the notice the run left, as long as that notice is still the
+    /// member's latest word on the message.
+    pub(super) async fn pending_protocol_retry(
+        &self,
+        source: &ChatMessage,
+        session_agent_id: Uuid,
+        agent_name: &str,
+    ) -> Option<ChatMessage> {
+        let latest: Option<(sqlx::types::Json<serde_json::Value>,)> = sqlx::query_as(
+            "SELECT meta FROM chat_messages
+             WHERE session_id = ?1
+               AND json_extract(meta, '$.source_message_id') = ?2
+               AND json_extract(meta, '$.session_agent_id') = ?3
+             ORDER BY created_at DESC, rowid DESC
+             LIMIT 1",
+        )
+        .bind(source.session_id)
+        .bind(source.id.to_string())
+        .bind(session_agent_id.to_string())
+        .fetch_optional(&self.db.pool)
+        .await
+        .inspect_err(|err| {
+            tracing::warn!(error = %err, "failed to look up a pending protocol retry");
+        })
+        .ok()
+        .flatten();
+        let meta = latest?.0.0;
+        if meta.pointer("/protocol/mode").and_then(serde_json::Value::as_str)
+            != Some("protocol_retry")
+        {
+            return None;
+        }
+        let retry = meta.get("protocol_retry")?;
+        if retry.get("retry_scheduled").and_then(serde_json::Value::as_bool) != Some(true) {
+            return None;
+        }
+        let attempt = retry.get("next_attempt")?.as_u64()?;
+        let attempt = u32::try_from(attempt).ok()?;
+        let previous_run_id = retry
+            .get("current_run_id")
+            .and_then(serde_json::Value::as_str)
+            .and_then(|id| Uuid::parse_str(id).ok())?;
+        let error_code = match retry.get("error_code") {
+            Some(serde_json::Value::String(code)) => code.clone(),
+            Some(other) => other.to_string(),
+            None => "Unknown".to_string(),
+        };
+        let error_desc = retry
+            .get("error_detail")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("Invalid JSON output");
+        Some(Self::protocol_retry_message(ProtocolRetryInput {
+            session_id: source.session_id,
+            source_message_id: source.id,
+            source_message_created_at: source.created_at,
+            source_message_content: &source.content,
+            agent_name,
+            attempt,
+            previous_run_id,
+            error_code,
+            error_desc,
+            chain_depth: self.extract_chain_depth(&source.meta),
+        }))
+    }
+
+    /// A retry the user stopped is no longer scheduled. Its notice says so, so
+    /// nothing reading the notice later (a restart, the chat view) takes it as
+    /// a retry still to run.
+    pub(super) async fn withdraw_protocol_retry_notice(&self, session_id: Uuid, run_id: Uuid) {
+        let withdrawn = sqlx::query_as::<_, ChatMessage>(
+            "UPDATE chat_messages
+             SET meta = json_set(
+                     meta,
+                     '$.protocol.retry_scheduled', json('false'),
+                     '$.protocol_retry.retry_scheduled', json('false')
+                 )
+             WHERE session_id = ?1
+               AND json_extract(meta, '$.protocol.mode') = 'protocol_retry'
+               AND json_extract(meta, '$.protocol_retry.current_run_id') = ?2
+             RETURNING id, session_id, sender_type, sender_id, sender_session_agent_id,
+                       content, mentions, meta, client_op_key, created_at",
+        )
+        .bind(session_id)
+        .bind(run_id.to_string())
+        .fetch_all(&self.db.pool)
+        .await;
+        match withdrawn {
+            // The open chat drops the "retrying" notice without a reload.
+            Ok(messages) => {
+                for message in messages {
+                    self.emit_message_updated(session_id, message);
+                }
+            }
+            Err(err) => {
+                tracing::warn!(
+                    session_id = %session_id,
+                    run_id = %run_id,
+                    error = %err,
+                    "failed to withdraw a stopped protocol retry notice"
+                );
+            }
+        }
+    }
+
     pub(super) async fn persist_protocol_retry_attempt_message(
         &self,
         session_id: Uuid,
@@ -1906,4 +2058,18 @@ impl ChatRunner {
 
         Ok(())
     }
+}
+
+/// What [`ChatRunner::protocol_retry_message`] needs to rebuild a retry.
+pub(super) struct ProtocolRetryInput<'a> {
+    pub(super) session_id: Uuid,
+    pub(super) source_message_id: Uuid,
+    pub(super) source_message_created_at: chrono::DateTime<chrono::Utc>,
+    pub(super) source_message_content: &'a str,
+    pub(super) agent_name: &'a str,
+    pub(super) attempt: u32,
+    pub(super) previous_run_id: Uuid,
+    pub(super) error_code: String,
+    pub(super) error_desc: &'a str,
+    pub(super) chain_depth: u32,
 }

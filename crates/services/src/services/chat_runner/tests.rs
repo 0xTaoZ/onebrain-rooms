@@ -38,7 +38,8 @@ use utils::{log_msg::LogMsg, msg_store::MsgStore};
 use uuid::Uuid;
 
 use super::{
-    AgentProtocolError, AgentProtocolMessageType, ChatProtocolNoticeCode, ChatRunner,
+    AGENT_PROTOCOL_MESSAGE_KEYS, AgentProtocolError, AgentProtocolMessage, AgentProtocolMessageType,
+    ChatProtocolNoticeCode, ChatRunner,
     ChatRunnerError, ChatStreamEvent, ContinuationContext, ContinuationMessage, LifecycleEvent,
     MARKDOWN_PROTOCOL_OUTPUT_EXAMPLE_JSON, MAX_PROTOCOL_PARSE_RETRIES, PROTOCOL_OUTPUT_SCHEMA_JSON,
     RUNS_MAX_TOTAL_BYTES_PER_WORKSPACE, RUNS_PRUNE_TARGET_BYTES_PER_WORKSPACE,
@@ -2706,6 +2707,24 @@ fn parse_agent_protocol_messages_supports_json_list() {
 }
 
 #[test]
+fn parse_agent_protocol_messages_accepts_misnamed_content_fields() {
+    let content = r#"[
+  {"type":"send","to":"user","text":"修好了"},
+  {"type":"record","message":"I1 2bb692e"},
+  {"type":"artifact","files":["src/a.ts"]},
+  {"type":"conclusion","content":"完成","text":"ignored"}
+]"#;
+
+    let messages = ChatRunner::parse_agent_protocol_messages(content).expect("messages");
+    assert_eq!(messages.len(), 4);
+    assert_eq!(messages[0].to.as_deref(), Some("you"));
+    assert_eq!(messages[0].content, "修好了");
+    assert_eq!(messages[1].content, "I1 2bb692e");
+    assert_eq!(messages[2].content, r#"["src/a.ts"]"#);
+    assert_eq!(messages[3].content, "完成");
+}
+
+#[test]
 fn parse_agent_protocol_messages_supports_json_array_with_tool_call_tail() {
     let content = r#"[{"type":"send","to":"you","content":"done"}]</parameter>
 </invoke>
@@ -2813,6 +2832,14 @@ fn parse_agent_protocol_messages_rejects_invalid_send_intent() {
     let content = r#"[{"type":"send","to":"backend","intent":"delegate","content":"hello"}]"#;
     let err = ChatRunner::parse_agent_protocol_messages(content).expect_err("error");
     assert_eq!(err.code, ChatProtocolNoticeCode::InvalidSendIntent);
+}
+
+#[test]
+fn parse_agent_protocol_messages_maps_near_miss_intents() {
+    let content = r#"[{"type":"send","to":"codex","intent":"Review","content":"please look"},{"type":"send","to":"you","intent":"answer","content":"done"}]"#;
+    let messages = ChatRunner::parse_agent_protocol_messages(content).expect("parsed");
+    assert_eq!(messages[0].intent.as_deref(), Some("request"));
+    assert_eq!(messages[1].intent.as_deref(), Some("reply"));
 }
 
 #[test]
@@ -6597,4 +6624,362 @@ async fn quota_failover_learns_limit_and_picks_healthy_fallback_from_db() {
         serde_json::from_value(meta["quota_failover"].clone()).expect("roundtrip override");
     assert_eq!(decoded.runner_type, BaseCodingAgent::Codex);
     assert_eq!(decoded.thinking_effort.as_deref(), Some("high"));
+}
+
+#[test]
+fn only_a_protocol_retry_reopens_the_source_delivery() {
+    use super::runtime::{DeliveryFinalization, delivery_finalization};
+    assert_eq!(
+        delivery_finalization(true, false),
+        DeliveryFinalization::RequeueForRetry
+    );
+    // A failover dispatches a new notice message; reopening the original
+    // would run it again on the agent that ran out of quota.
+    assert_eq!(
+        delivery_finalization(false, true),
+        DeliveryFinalization::CompleteAndHold
+    );
+    assert_eq!(
+        delivery_finalization(false, false),
+        DeliveryFinalization::CompleteAndClaimNext
+    );
+}
+
+#[test]
+fn parse_agent_protocol_messages_does_not_take_a_quoted_example_for_the_reply() {
+    // The content quotes a protocol example without escaping its quotes. The
+    // reply itself must be repaired, not replaced by the quoted `[...]`.
+    let content = r#"[
+  {"type": "send", "to": "you", "content": "上則我引用了 [{"type":"send"}] 這種寫法，沒有加反斜線。"},
+  {"type": "conclusion", "content": "說明完畢。"}
+]"#;
+
+    let messages = ChatRunner::parse_agent_protocol_messages(content).expect("messages");
+    assert_eq!(messages.len(), 2);
+    assert!(matches!(
+        messages[0].message_type,
+        AgentProtocolMessageType::Send
+    ));
+    assert_eq!(messages[0].to.as_deref(), Some("you"));
+    assert!(messages[0].content.contains(r#"[{"type":"send"}]"#));
+}
+
+#[test]
+fn parse_agent_protocol_messages_repairs_an_odd_number_of_quotes() {
+    // One stray quote leaves the bracket count unbalanced before repair.
+    let content = r#"```json
+[
+  {"type": "send", "to": "you", "content": "寬度 12" 的螢幕 [見附圖"},
+  {"type": "record", "content": "ok"}
+]
+```"#;
+
+    let messages = ChatRunner::parse_agent_protocol_messages(content).expect("messages");
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[0].content, r#"寬度 12" 的螢幕 [見附圖"#);
+}
+
+#[test]
+fn parse_agent_protocol_messages_keeps_quoted_lists_inside_content() {
+    // Quotes followed by `,` `}` or `]` inside the text do not end it.
+    let content = r#"[
+  {"type": "send", "to": "you", "content": "字型用 "PingFang TC", "PingFang SC", sans-serif；陣列 arr["k"] 與物件 {"a": "b"} 都照原樣。"},
+  {"type": "artifact", "content": ["frontend/src/a.ts", "frontend/src/b.ts"]},
+  {"type": "conclusion", "content": "完成"}
+]"#;
+
+    let messages = ChatRunner::parse_agent_protocol_messages(content).expect("messages");
+    assert_eq!(messages.len(), 3);
+    assert_eq!(
+        messages[0].content,
+        r#"字型用 "PingFang TC", "PingFang SC", sans-serif；陣列 arr["k"] 與物件 {"a": "b"} 都照原樣。"#
+    );
+    assert!(matches!(
+        messages[2].message_type,
+        AgentProtocolMessageType::Conclusion
+    ));
+}
+
+#[test]
+fn parse_agent_protocol_messages_keeps_quoted_multi_field_objects_inside_content() {
+    // Quoted objects with several fields, protocol keys included, and nested
+    // objects do not end the content early.
+    let content = r#"[
+  {"type": "send", "to": "you", "content": "我引用了 [{"type": "send", "to": "you"}]、{ "a": "1", "b": "2" } 和 {"protocol": {"mode": "retry"}, "run_id": "1"}。"},
+  {"type": "conclusion", "content": "完成"}
+]"#;
+
+    let messages = ChatRunner::parse_agent_protocol_messages(content).expect("messages");
+    assert_eq!(messages.len(), 2);
+    assert_eq!(messages[0].to.as_deref(), Some("you"));
+    assert_eq!(
+        messages[0].content,
+        r#"我引用了 [{"type": "send", "to": "you"}]、{ "a": "1", "b": "2" } 和 {"protocol": {"mode": "retry"}, "run_id": "1"}。"#
+    );
+}
+
+#[test]
+fn parse_agent_protocol_messages_ignores_a_fence_quoted_in_content() {
+    // A preface, then a bare array whose content quotes a ```json example
+    // that opens with [{: the example is not the reply.
+    let content = r#"Here is my reply.
+[{"type": "send", "to": "you", "content": "範例：\n```json\n[{"type": "record", "content": "x"}]\n```"}]"#;
+
+    let messages = ChatRunner::parse_agent_protocol_messages(content).expect("messages");
+    assert_eq!(messages.len(), 1);
+    assert!(matches!(
+        messages[0].message_type,
+        AgentProtocolMessageType::Send
+    ));
+    assert!(messages[0].content.contains(r#"[{"type": "record", "content": "x"}]"#));
+}
+
+#[test]
+fn agent_protocol_message_keys_match_the_struct() {
+    let message = AgentProtocolMessage {
+        message_type: AgentProtocolMessageType::Send,
+        to: Some("you".to_string()),
+        intent: Some("notify".to_string()),
+        plan_check: Some(true),
+        content: "x".to_string(),
+        design_doc_path: Some(vec!["a.md".to_string()]),
+    };
+    let value = serde_json::to_value(&message).expect("serialize");
+    let mut keys: Vec<&str> = value
+        .as_object()
+        .expect("object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    let mut expected = AGENT_PROTOCOL_MESSAGE_KEYS.to_vec();
+    keys.sort_unstable();
+    expected.sort_unstable();
+    assert_eq!(keys, expected);
+}
+
+#[test]
+fn a_silent_run_shows_its_error_even_when_the_cli_exits_cleanly() {
+    let model_error =
+        "The 'some-model' model is not supported when using Codex with a ChatGPT account.";
+    // Codex reports the failed turn but exits with 0: the error is the reply.
+    assert_eq!(
+        ChatRunner::visible_run_error(RunCompletionStatus::Succeeded, model_error, "  "),
+        Some(model_error)
+    );
+    // A run that did answer keeps its answer; a passing warning stays hidden.
+    assert_eq!(
+        ChatRunner::visible_run_error(RunCompletionStatus::Succeeded, "transient", "[]"),
+        None
+    );
+    assert_eq!(
+        ChatRunner::visible_run_error(RunCompletionStatus::Failed, model_error, "partial"),
+        Some(model_error)
+    );
+    assert_eq!(
+        ChatRunner::visible_run_error(RunCompletionStatus::Stopped, model_error, ""),
+        None
+    );
+    assert_eq!(
+        ChatRunner::visible_run_error(RunCompletionStatus::Succeeded, " ", ""),
+        None
+    );
+}
+
+#[tokio::test]
+async fn a_retry_cut_short_by_a_restart_runs_as_the_retry() {
+    use chrono::Duration;
+
+    let db = setup_chat_runner_db().await;
+    let runner = ChatRunner::new(db.clone());
+    let session_id = Uuid::new_v4();
+    insert_test_chat_session(&db, session_id).await;
+    let member = Uuid::new_v4();
+    let previous_run = Uuid::new_v4();
+    let t0 = chrono::Utc::now() - Duration::minutes(5);
+
+    let insert = |id: Uuid, sender: &'static str, content: &'static str, meta: serde_json::Value, at| {
+        let pool = db.pool.clone();
+        async move {
+            sqlx::query(
+                "INSERT INTO chat_messages (id, session_id, sender_type, content, meta, created_at) \
+                 VALUES (?, ?, ?, ?, ?, ?)",
+            )
+            .bind(id)
+            .bind(session_id)
+            .bind(sender)
+            .bind(content)
+            .bind(meta.to_string())
+            .bind::<chrono::DateTime<chrono::Utc>>(at)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+    };
+    let source_id = Uuid::new_v4();
+    insert(source_id, "user", "@coder fix the API", serde_json::json!({}), t0).await;
+    let source = ChatMessage::find_by_id(&db.pool, source_id)
+        .await
+        .unwrap()
+        .unwrap();
+
+    // Nothing from the member yet: the original message runs.
+    assert!(
+        runner
+            .pending_protocol_retry(&source, member, "coder")
+            .await
+            .is_none()
+    );
+
+    insert(
+        Uuid::new_v4(),
+        "agent",
+        "Invalid reply, retrying",
+        serde_json::json!({
+            "session_agent_id": member,
+            "source_message_id": source_id,
+            "protocol": {"type": "message", "mode": "protocol_retry", "retry_scheduled": true},
+            "protocol_retry": {
+                "attempt": 0,
+                "next_attempt": 1,
+                "current_run_id": previous_run,
+                "error_code": "invalid_json",
+                "error_detail": "missing `to`",
+                "retry_scheduled": true,
+            },
+        }),
+        t0 + Duration::minutes(1),
+    )
+    .await;
+    let retry = runner
+        .pending_protocol_retry(&source, member, "coder")
+        .await
+        .expect("the retry is rebuilt");
+    assert_eq!(retry.id, source_id);
+    assert!(retry.content.contains("Error: missing `to`"));
+    assert!(retry.content.contains("@coder fix the API"));
+    assert_eq!(
+        ChatRunner::extract_protocol_retry_attempt(&retry.meta),
+        1,
+        "the retry keeps its attempt count"
+    );
+    assert_eq!(
+        retry.meta["protocol_retry"]["previous_run_id"],
+        serde_json::json!(previous_run)
+    );
+    // Another member's notice is not this member's retry.
+    assert!(
+        runner
+            .pending_protocol_retry(&source, Uuid::new_v4(), "other")
+            .await
+            .is_none()
+    );
+
+    // A retry the user stopped is withdrawn and never rebuilt.
+    let mut events = runner.subscribe(session_id);
+    runner
+        .withdraw_protocol_retry_notice(session_id, previous_run)
+        .await;
+    // The open chat hears about it, so it can drop the notice.
+    match events.try_recv() {
+        Ok(ChatStreamEvent::MessageUpdated { message }) => assert_eq!(
+            message.meta["protocol"]["retry_scheduled"],
+            serde_json::json!(false)
+        ),
+        other => panic!("expected the withdrawn notice as an update, got {other:?}"),
+    }
+    assert!(
+        runner
+            .pending_protocol_retry(&source, member, "coder")
+            .await
+            .is_none(),
+        "a stopped retry does not run after a restart"
+    );
+
+    // Once the member has replied, the message is answered.
+    insert(
+        Uuid::new_v4(),
+        "agent",
+        "Done",
+        serde_json::json!({"session_agent_id": member, "source_message_id": source_id}),
+        t0 + Duration::minutes(2),
+    )
+    .await;
+    assert!(
+        runner
+            .pending_protocol_retry(&source, member, "coder")
+            .await
+            .is_none()
+    );
+}
+
+#[test]
+fn parse_agent_protocol_messages_keeps_a_real_extra_field_after_a_repaired_quote() {
+    // An unknown extra field still ends the content before it.
+    let content = r#"[{"type":"record","content":"Keep "draft" today","extra":true}]"#;
+    let messages = ChatRunner::parse_agent_protocol_messages(content).expect("messages");
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].content, r#"Keep "draft" today"#);
+
+    // So does a content alias, which the parser otherwise accepts.
+    let content = r#"[{"type":"send","to":"you","content":"Keep "draft" today","text":"ignored"}]"#;
+    let messages = ChatRunner::parse_agent_protocol_messages(content).expect("messages");
+    assert_eq!(messages[0].content, r#"Keep "draft" today"#);
+}
+
+#[test]
+fn parse_agent_protocol_messages_reads_past_a_separate_invalid_example() {
+    let content = "Example:\n[{invalid}]\nReply: [{\"type\":\"record\",\"content\":\"Done\"}]";
+    let messages = ChatRunner::parse_agent_protocol_messages(content).expect("messages");
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].content, "Done");
+
+    // An invalid reply is still not swapped for an array quoted inside it.
+    let content =
+        "[{\"type\":\"send\",\"to\":\"you\",\"content\":\"see [{\\\"type\\\":\\\"record\\\",\\\"content\\\":\\\"x\\\"}]\" oops}]";
+    assert!(ChatRunner::parse_agent_protocol_messages(content).is_err());
+}
+
+#[test]
+fn parse_agent_protocol_messages_takes_the_reply_after_a_complete_example() {
+    // The live view (`liveStructuredReplyText`) shows "Actual" for this text;
+    // the kept reply must be the same one.
+    let content = "Example:\n[{\"type\":\"send\",\"to\":\"you\",\"content\":\"Example\"}]\nReply: [{\"type\":\"send\",\"to\":\"you\",\"content\":\"Actual\"}]";
+    let messages = ChatRunner::parse_agent_protocol_messages(content).expect("messages");
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].content, "Actual");
+
+    // A bare reply followed by a later separate array: the later one wins too.
+    let content = "[{\"type\":\"send\",\"to\":\"you\",\"content\":\"Example\"}]\n[{\"type\":\"send\",\"to\":\"you\",\"content\":\"Actual\"}]";
+    let messages = ChatRunner::parse_agent_protocol_messages(content).expect("messages");
+    assert_eq!(messages[0].content, "Actual");
+
+    // An array quoted inside the reply is part of it, not a later reply.
+    let content = "[{\"type\":\"send\",\"to\":\"you\",\"content\":\"see [{\\\"type\\\":\\\"send\\\"}] here\"}]";
+    let messages = ChatRunner::parse_agent_protocol_messages(content).expect("messages");
+    assert_eq!(messages[0].content, "see [{\"type\":\"send\"}] here");
+}
+
+#[test]
+fn parse_agent_protocol_messages_keeps_the_reply_over_later_data_and_inline_examples() {
+    // Data after the reply shows no send text, so it does not replace the
+    // reply; the live view keeps "Actual" here too.
+    let content =
+        "[{\"type\":\"send\",\"to\":\"you\",\"content\":\"Actual\"}]\nMetrics: [{\"ms\":43}]";
+    let messages = ChatRunner::parse_agent_protocol_messages(content).expect("messages");
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].content, "Actual");
+
+    // Both arrays inline after text: the later reply wins, as it does live.
+    let content = "Example: [{\"type\":\"send\",\"to\":\"you\",\"content\":\"Example\"}]\nReply: [{\"type\":\"send\",\"to\":\"you\",\"content\":\"Actual\"}]";
+    let messages = ChatRunner::parse_agent_protocol_messages(content).expect("messages");
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].content, "Actual");
+}
+
+#[test]
+fn parse_agent_protocol_messages_reads_past_an_invalid_example_on_a_crlf_line() {
+    let content = "Example:\r\n[{invalid}]\r\nReply: [{\"type\":\"record\",\"content\":\"Done\"}]";
+    let messages = ChatRunner::parse_agent_protocol_messages(content).expect("messages");
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0].content, "Done");
 }
